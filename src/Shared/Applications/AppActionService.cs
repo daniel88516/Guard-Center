@@ -8,6 +8,8 @@ namespace GuardCenter
 {
     internal sealed class AppActionService
     {
+        private const int TerminateWaitMilliseconds = 5000;
+
         private readonly Func<Dictionary<string, List<int>>> runningProcessSnapshotProvider;
 
         public AppActionService()
@@ -295,7 +297,16 @@ namespace GuardCenter
                     try
                     {
                         process.Kill();
-                        killed++;
+                        // Kill only asks Windows to end the process. A restart that does not wait
+                        // can find the old instance still running and close again.
+                        if (process.WaitForExit(TerminateWaitMilliseconds))
+                        {
+                            killed++;
+                        }
+                        else
+                        {
+                            failed++;
+                        }
                     }
                     catch
                     {

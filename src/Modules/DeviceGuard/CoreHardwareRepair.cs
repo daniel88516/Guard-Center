@@ -30,7 +30,7 @@ namespace GuardCenter
             {
                 process.StartInfo = new ProcessStartInfo
                 {
-                    FileName = "pnputil.exe",
+                    FileName = Path.Combine(Environment.SystemDirectory, "pnputil.exe"),
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,

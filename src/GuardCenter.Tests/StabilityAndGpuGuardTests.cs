@@ -43,6 +43,35 @@ namespace GuardCenter.Tests
             Run("launcher keeps the current version only", LauncherRemovesOldVersions);
         }
 
+        private static void AppActionWaitsForExit()
+        {
+            string folder = CreateTestFolder();
+            // A copy under its own path, so no other running program can match.
+            string program = Path.Combine(folder, "guard-center-test-ping.exe");
+            File.Copy(Path.Combine(Environment.SystemDirectory, "ping.exe"), program);
+            try
+            {
+                using (Process process = Process.Start(new ProcessStartInfo(program, "-n 60 127.0.0.1")
+                    { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
+                {
+                    AppActionResult result = new AppActionService().Execute(
+                        new AppCatalogItem { Name = "Test", TargetPath = program }, AppActionType.Terminate);
+                    bool exited = process.HasExited;
+                    if (!exited) process.Kill();
+                    AssertTrue(result.Success, "the app is terminated: " + result.Message);
+                    AssertTrue(exited, "the app has closed when the action returns");
+                }
+            }
+            finally
+            {
+                for (int i = 0; ; i++)
+                {
+                    try { Directory.Delete(folder, true); break; }
+                    catch (Exception ex) when (i < 20 && (ex is IOException || ex is UnauthorizedAccessException)) { Thread.Sleep(100); }
+                }
+            }
+        }
+
         private static void RegistryWatcherReportsChanges()
         {
             string path = @"Software\GuardCenterTest-" + Guid.NewGuid().ToString("N");
@@ -129,6 +158,7 @@ namespace GuardCenter.Tests
 
         private static void RunResidentCostTests()
         {
+            Run("App Guard waits until a terminated app has closed", AppActionWaitsForExit);
             Run("registry watcher reports changes and a deleted key", RegistryWatcherReportsChanges);
             Run("character width lock reacts to changes without polling", CharacterWidthLockUsesNotifications);            Run("Audio Guard ignores microphone endpoints", AudioGuardIgnoresCaptureEndpoints);
             Run("Audio Guard safety check replaces the old poll interval", AudioGuardSafetyCheckPersists);
