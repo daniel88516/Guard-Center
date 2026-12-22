@@ -166,9 +166,12 @@ namespace GuardCenter
         }
     }
 
-    internal interface IMicrosoftImeCharacterWidthApi
+    internal interface IMicrosoftImeCharacterWidthApi : IDisposable
     {
         bool IsAvailable { get; }
+        event EventHandler Changed;
+        void EnsureWatching();
+        void StopWatching();
         bool TryRead(out RegistryTextValueState state, out string error);
         bool TryWrite(RegistryTextValueState state, out string error);
     }
@@ -177,6 +180,35 @@ namespace GuardCenter
     {
         private const string RegistryPath = @"Software\Microsoft\IME\15.0\IMETC";
         private const string ValueName = "Enable Switch Character Width Hotkey";
+        private RegistryKeyWatcher watcher;
+
+        public event EventHandler Changed;
+
+        // The key can be deleted and created again, for example by an input method update.
+        public void EnsureWatching()
+        {
+            if (watcher != null && watcher.IsActive) return;
+            StopWatching();
+            watcher = RegistryKeyWatcher.TryCreate(Registry.CurrentUser, RegistryPath, delegate
+            {
+                EventHandler handler = Changed;
+                if (handler != null) handler(this, EventArgs.Empty);
+            });
+        }
+
+        public void StopWatching()
+        {
+            if (watcher != null)
+            {
+                watcher.Dispose();
+                watcher = null;
+            }
+        }
+
+        public void Dispose()
+        {
+            StopWatching();
+        }
 
         public bool IsAvailable
         {
@@ -286,8 +318,13 @@ namespace GuardCenter
         private FileSystemWatcher watcher;
 
         public WindowsAsusImeCharacterWidthApi()
+            : this(FindConfigPath())
         {
-            configPath = FindConfigPath();
+        }
+
+        internal WindowsAsusImeCharacterWidthApi(string configPath)
+        {
+            this.configPath = configPath;
             if (string.IsNullOrWhiteSpace(configPath)) return;
             watcher = new FileSystemWatcher(Path.GetDirectoryName(configPath), Path.GetFileName(configPath))
             {
@@ -490,6 +527,9 @@ namespace GuardCenter
         internal const uint TraditionalChineseShapeToggleHotKey = 0x71;
         internal const uint StickyKeysHotkeyActive = 0x00000004;
         private const int StickyKeysPreferenceDebounceMs = 350;
+        // Changes are reported by Windows. The slow check only covers a report that got lost.
+        internal const int CharacterWidthSafetyCheckMs = 10000;
+        private const int CharacterWidthRetryMs = 100;
 
         private readonly KeyboardGuardSettings settings;
         private readonly IStickyKeysSettingsApi stickyKeysApi;
@@ -499,6 +539,7 @@ namespace GuardCenter
         private readonly object characterWidthSync = new object();
         private readonly object stickyKeysSync = new object();
         private Timer characterWidthTimer;
+        private int characterWidthFailures;
         private Timer stickyKeysPreferenceTimer;
         private bool stickyKeysWriteInProgress;
         private bool hasLastObservedStickyKeysFlags;
@@ -537,7 +578,8 @@ namespace GuardCenter
             this.inputMethodHotKeyApi = inputMethodHotKeyApi ?? new WindowsInputMethodHotKeyApi();
             this.microsoftImeWidthApi = microsoftImeWidthApi ?? new WindowsMicrosoftImeCharacterWidthApi();
             this.asusImeWidthApi = asusImeWidthApi ?? new WindowsAsusImeCharacterWidthApi();
-            this.asusImeWidthApi.Changed += AsusImeWidthApi_Changed;
+            this.microsoftImeWidthApi.Changed += ImeWidthApi_Changed;
+            this.asusImeWidthApi.Changed += ImeWidthApi_Changed;
             SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
         }
 
@@ -722,7 +764,9 @@ namespace GuardCenter
                 }
                 disposed = true;
             }
-            asusImeWidthApi.Changed -= AsusImeWidthApi_Changed;
+            microsoftImeWidthApi.Changed -= ImeWidthApi_Changed;
+            microsoftImeWidthApi.Dispose();
+            asusImeWidthApi.Changed -= ImeWidthApi_Changed;
             asusImeWidthApi.Dispose();
             SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
             if (stickyKeysPreferenceTimer != null)
@@ -823,7 +867,8 @@ namespace GuardCenter
         private void StartCharacterWidthMonitor()
         {
             if (characterWidthTimer != null) return;
-            characterWidthTimer = new Timer(CharacterWidthTimer_Tick, null, 100, 100);
+            characterWidthFailures = 0;
+            characterWidthTimer = new Timer(CharacterWidthTimer_Tick, null, CharacterWidthRetryMs, Timeout.Infinite);
         }
 
         private void StopCharacterWidthMonitor()
@@ -831,6 +876,7 @@ namespace GuardCenter
             Timer timer = characterWidthTimer;
             characterWidthTimer = null;
             if (timer != null) timer.Dispose();
+            microsoftImeWidthApi.StopWatching();
         }
 
         private void CharacterWidthTimer_Tick(object state)
@@ -838,7 +884,7 @@ namespace GuardCenter
             RunCharacterWidthCheck();
         }
 
-        private void AsusImeWidthApi_Changed(object sender, EventArgs e)
+        private void ImeWidthApi_Changed(object sender, EventArgs e)
         {
             RunCharacterWidthCheck();
         }
@@ -846,27 +892,48 @@ namespace GuardCenter
         // Runs on worker threads, where an unhandled registry or file error ends the process.
         private void RunCharacterWidthCheck()
         {
+            bool succeeded = false;
             try
             {
-                EnsureCharacterWidthProtection();
+                lock (characterWidthSync)
+                {
+                    if (characterWidthTimer != null) microsoftImeWidthApi.EnsureWatching();
+                }
+                succeeded = EnsureCharacterWidthProtection();
             }
             catch (Exception ex)
             {
                 LogCharacterWidthError("檢查字元寬度設定失敗：" + ex.Message);
             }
+
+            lock (characterWidthSync)
+            {
+                if (characterWidthTimer == null) return;
+                characterWidthFailures = succeeded ? 0 : characterWidthFailures + 1;
+                characterWidthTimer.Change(GetCharacterWidthCheckDelay(characterWidthFailures), Timeout.Infinite);
+            }
         }
 
-        // The check runs ten times a second, so a lasting failure must not fill the log.
+        // An input method can still be writing its file, so a failed check is repeated soon.
+        internal static int GetCharacterWidthCheckDelay(int failures)
+        {
+            return failures <= 0 || failures > 7 ? CharacterWidthSafetyCheckMs
+                : Math.Min(CharacterWidthSafetyCheckMs, CharacterWidthRetryMs << (failures - 1));
+        }
+
+        // A failed check is repeated, so a lasting failure must not fill the log.
         private static void LogCharacterWidthError(string error)
         {
             AppLog.WriteRepeating("Keyboard Guard", "character-width:" + error, error);
         }
 
-        internal void EnsureCharacterWidthProtection()
+        internal bool EnsureCharacterWidthProtection()
         {
             lock (characterWidthSync)
             {
-                if (disposed || !settings.DisableShiftSpaceWidthToggle) return;
+                if (disposed || !settings.DisableShiftSpaceWidthToggle) return true;
+
+                bool succeeded = true;
 
                 string error;
                 if (settings.ShiftSpaceMicrosoftBackupCaptured && microsoftImeWidthApi.IsAvailable)
@@ -875,11 +942,13 @@ namespace GuardCenter
                     var expected = new RegistryTextValueState(true, "0x00000000");
                     if (!microsoftImeWidthApi.TryRead(out current, out error))
                     {
+                        succeeded = false;
                         LogCharacterWidthError(error);
                     }
                     else if (!current.Equals(expected)
                         && !microsoftImeWidthApi.TryWrite(expected, out error))
                     {
+                        succeeded = false;
                         LogCharacterWidthError(error);
                     }
                 }
@@ -889,15 +958,18 @@ namespace GuardCenter
                     bool current;
                     if (!asusImeWidthApi.TryRead(out current, out error))
                     {
+                        succeeded = false;
                         LogCharacterWidthError(error);
                     }
                     else if (current != settings.ShiftSpaceAsusOriginalFullWidth
                         && !asusImeWidthApi.TryWrite(settings.ShiftSpaceAsusOriginalFullWidth,
                             out error))
                     {
+                        succeeded = false;
                         LogCharacterWidthError(error);
                     }
                 }
+                return succeeded;
             }
         }
 

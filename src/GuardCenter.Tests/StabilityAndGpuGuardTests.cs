@@ -43,9 +43,94 @@ namespace GuardCenter.Tests
             Run("launcher keeps the current version only", LauncherRemovesOldVersions);
         }
 
+        private static void RegistryWatcherReportsChanges()
+        {
+            string path = @"Software\GuardCenterTest-" + Guid.NewGuid().ToString("N");
+            Microsoft.Win32.RegistryKey user = Microsoft.Win32.Registry.CurrentUser;
+            try
+            {
+                AssertTrue(RegistryKeyWatcher.TryCreate(user, path, delegate { }) == null,
+                    "a missing key cannot be watched");
+                int changes = 0;
+                using (Microsoft.Win32.RegistryKey key = user.CreateSubKey(path, true))
+                using (RegistryKeyWatcher watcher = RegistryKeyWatcher.TryCreate(user, path,
+                    delegate { Interlocked.Increment(ref changes); }))
+                {
+                    AssertTrue(watcher != null && watcher.IsActive, "an existing key is watched");
+                    for (int i = 1; i <= 3; i++)
+                    {
+                        key.SetValue("Value", i.ToString());
+                        int expected = i;
+                        AssertTrue(SpinWait.SpinUntil(delegate { return Volatile.Read(ref changes) >= expected; }, 3000),
+                            "change " + i + " is reported");
+                    }
+                    user.DeleteSubKeyTree(path, false);
+                    AssertTrue(SpinWait.SpinUntil(delegate { return !watcher.IsActive; }, 3000),
+                        "a deleted key ends the watcher");
+                }
+            }
+            finally
+            {
+                user.DeleteSubKeyTree(path, false);
+            }
+        }
+
+        private static void CharacterWidthLockUsesNotifications()
+        {
+            string folder = CreateTestFolder();
+            try
+            {
+                string config = Path.Combine(folder, "AsusIMEConfig.ini");
+                File.WriteAllText(config, "[Setting]\r\nIsInFullWidthMode=0\r\n");
+                var microsoft = new FakeMicrosoftImeCharacterWidthApi(new RegistryTextValueState(true, "0x00000001"));
+                using (var asus = new WindowsAsusImeCharacterWidthApi(config))
+                using (var module = new KeyboardGuardModule(new KeyboardGuardSettings(), new FakeStickyKeysSettingsApi(0),
+                    new FakeInputMethodHotKeyApi(InputMethodHotKeyState.Disabled, InputMethodHotKeyState.Disabled),
+                    microsoft, asus))
+                {
+                    AssertTrue(module.DisableShiftSpaceWidthToggle(), "the lock starts");
+                    AssertTrue(SpinWait.SpinUntil(delegate { return microsoft.Watching; }, 3000), "the setting is watched");
+                    // Much shorter than the safety check, so only a notification can be this fast.
+                    for (int i = 0; i < 3; i++)
+                    {
+                        AssertTrue(SpinWait.SpinUntil(delegate
+                        {
+                            // The guard may still have the file open.
+                            try { File.WriteAllText(config, "[Setting]\r\nIsInFullWidthMode=1\r\n"); return true; }
+                            catch (IOException) { return false; }
+                        }, 3000), "the ASUS setting is changed");
+                        AssertTrue(SpinWait.SpinUntil(delegate
+                        {
+                            try { return File.ReadAllText(config).Contains("IsInFullWidthMode=0"); }
+                            catch (IOException) { return false; }
+                        }, 3000), "the ASUS setting is put back");
+                    }
+                    microsoft.ChangeFromOutside(new RegistryTextValueState(true, "0x00000001"));
+                    AssertEqual("0x00000000", microsoft.State.Value, "the Microsoft setting is put back");
+
+                    microsoft.RemainingWriteFailures = 2;
+                    microsoft.ChangeFromOutside(new RegistryTextValueState(true, "0x00000001"));
+                    AssertTrue(SpinWait.SpinUntil(delegate { return microsoft.State.Value == "0x00000000"; }, 3000),
+                        "a failed write is repeated soon");
+
+                    AssertTrue(module.RestoreShiftSpaceWidthToggle(), "the lock ends");
+                    AssertFalse(microsoft.Watching, "nothing is watched after the lock ends");
+                }
+                AssertEqual(100, KeyboardGuardModule.GetCharacterWidthCheckDelay(1), "the first retry is quick");
+                AssertEqual(6400, KeyboardGuardModule.GetCharacterWidthCheckDelay(7), "retries slow down");
+                AssertEqual(KeyboardGuardModule.CharacterWidthSafetyCheckMs,
+                    KeyboardGuardModule.GetCharacterWidthCheckDelay(1000), "a lasting failure is checked slowly");
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
         private static void RunResidentCostTests()
         {
-            Run("Audio Guard ignores microphone endpoints", AudioGuardIgnoresCaptureEndpoints);
+            Run("registry watcher reports changes and a deleted key", RegistryWatcherReportsChanges);
+            Run("character width lock reacts to changes without polling", CharacterWidthLockUsesNotifications);            Run("Audio Guard ignores microphone endpoints", AudioGuardIgnoresCaptureEndpoints);
             Run("Audio Guard safety check replaces the old poll interval", AudioGuardSafetyCheckPersists);
             Run("Link Guard scans only while a rule is enabled", LinkGuardPausesWithoutEnabledRules);
             Run("Link Guard finds running apps without opening known processes", LinkGuardScanFindsRunningApp);

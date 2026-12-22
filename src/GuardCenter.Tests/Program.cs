@@ -6673,7 +6673,31 @@ namespace GuardCenter.Tests
 
         public RegistryTextValueState State;
         public int RemainingWriteFailures;
+        public bool Watching;
         public bool IsAvailable { get { return true; } }
+        public event EventHandler Changed;
+
+        public void EnsureWatching()
+        {
+            Watching = true;
+        }
+
+        public void StopWatching()
+        {
+            Watching = false;
+        }
+
+        public void Dispose()
+        {
+            StopWatching();
+        }
+
+        public void ChangeFromOutside(RegistryTextValueState state)
+        {
+            State = state;
+            EventHandler handler = Changed;
+            if (handler != null) handler(this, EventArgs.Empty);
+        }
 
         public bool TryRead(out RegistryTextValueState state, out string error)
         {
