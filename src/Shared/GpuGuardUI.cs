@@ -144,16 +144,7 @@ namespace GuardCenter
             }
 
             int visible = Math.Min(incidents.Count, GpuGuardVisibleIncidents);
-            SettingsStack.Children.Add(new Border
-            {
-                Background = CardBrush,
-                BorderBrush = CardBorderBrush,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(7),
-                Padding = ZThickness(18, 14, 18, 14),
-                Margin = ZThickness(0, 0, 0, 8),
-                Child = CreateSelectableText(FormatGpuGuardLines(incidents.GetRange(0, visible)))
-            });
+            AddSelectableTextCard(FormatGpuGuardLines(incidents.GetRange(0, visible)));
             if (incidents.Count > visible)
             {
                 AddCard(string.Empty, "另有 " + (incidents.Count - visible)
@@ -167,34 +158,29 @@ namespace GuardCenter
             Brush reset = BrushFromRgb(0xFF, 0x76, 0x76);
             Brush error = BrushFromRgb(0xF2, 0xB8, 0x4B);
             var lines = new List<List<KeyValuePair<string, Brush>>>();
-            Action<string, Brush, bool> add = delegate(string text, Brush brush, bool newLine)
-            {
-                if (newLine) lines.Add(new List<KeyValuePair<string, Brush>>());
-                lines[lines.Count - 1].Add(new KeyValuePair<string, Brush>(text, brush));
-            };
             for (int i = 0; i < incidents.Count; i++)
             {
                 GpuIncident incident = incidents[i];
-                if (i > 0) add(string.Empty, TextBrush, true);
-                add(incident.Start.ToString("yyyy-MM-dd HH:mm:ss"), NavIconBrush, true);
-                add(incident.IsReset ? "  驅動重置" : "  驅動錯誤", incident.IsReset ? reset : error, false);
+                if (i > 0) AddTextLine(lines, string.Empty, TextBrush);
+                AddTextLine(lines, incident.Start.ToString("yyyy-MM-dd HH:mm:ss"), NavIconBrush);
+                AddTextPart(lines, incident.IsReset ? "  驅動重置" : "  驅動錯誤", incident.IsReset ? reset : error);
                 if (incident.EventCount == 1 && incident.Messages.Count == 1)
                 {
-                    add("  " + incident.Messages[0], TextBrush, false);
+                    AddTextPart(lines, "  " + incident.Messages[0], TextBrush);
                 }
                 else
                 {
                     int seconds = (int)Math.Round((incident.End - incident.Start).TotalSeconds);
-                    add("  " + incident.EventCount + " 筆事件" + (seconds > 0 ? "，歷時 " + seconds + " 秒" : string.Empty),
-                        SubtleBrush, false);
-                    for (int j = 0; j < incident.Messages.Count; j++) add("    " + incident.Messages[j], TextBrush, true);
+                    AddTextPart(lines, "  " + incident.EventCount + " 筆事件" + (seconds > 0 ? "，歷時 " + seconds + " 秒" : string.Empty),
+                        SubtleBrush);
+                    for (int j = 0; j < incident.Messages.Count; j++) AddTextLine(lines, "    " + incident.Messages[j], TextBrush);
                 }
 
                 List<KeyValuePair<string, string>> facts = GetGpuGuardFacts(incident.Context);
                 for (int j = 0; j < facts.Count; j++)
                 {
-                    add("    " + facts[j].Key + "  ", SubtleBrush, true);
-                    add(facts[j].Value, MutedBrush, false);
+                    AddTextLine(lines, "    " + facts[j].Key + "  ", SubtleBrush);
+                    AddTextPart(lines, facts[j].Value, MutedBrush);
                 }
             }
             return lines;
@@ -236,13 +222,43 @@ namespace GuardCenter
 
         internal static string FormatGpuGuardReport(IList<GpuIncident> incidents)
         {
+            return JoinTextLines(FormatGpuGuardLines(incidents));
+        }
+
+        private static void AddTextLine(List<List<KeyValuePair<string, Brush>>> lines, string text, Brush brush)
+        {
+            lines.Add(new List<KeyValuePair<string, Brush>>());
+            AddTextPart(lines, text, brush);
+        }
+
+        private static void AddTextPart(List<List<KeyValuePair<string, Brush>>> lines, string text, Brush brush)
+        {
+            lines[lines.Count - 1].Add(new KeyValuePair<string, Brush>(text, brush));
+        }
+
+        private static string JoinTextLines(List<List<KeyValuePair<string, Brush>>> lines)
+        {
             var text = new StringBuilder();
-            foreach (List<KeyValuePair<string, Brush>> line in FormatGpuGuardLines(incidents))
+            foreach (List<KeyValuePair<string, Brush>> line in lines)
             {
                 foreach (KeyValuePair<string, Brush> part in line) text.Append(part.Key);
                 text.AppendLine();
             }
             return text.ToString().TrimEnd();
+        }
+
+        private void AddSelectableTextCard(List<List<KeyValuePair<string, Brush>>> lines)
+        {
+            SettingsStack.Children.Add(new Border
+            {
+                Background = CardBrush,
+                BorderBrush = CardBorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = ZThickness(18, 14, 18, 14),
+                Margin = ZThickness(0, 0, 0, 8),
+                Child = CreateSelectableText(lines)
+            });
         }
 
         // Colored text that the user can select and copy like in a document.

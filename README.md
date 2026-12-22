@@ -145,7 +145,7 @@ dotnet build "src\GuardCenter.Tests\GuardCenter.Tests.csproj" -c Release
 - 單檔版內建 gsudo 安裝檔，新電腦初始化不需要網路。
 - 閃退後自動重新啟動；記錄檔跨版本保留。
 - 設定頁面的 About 顯示版本：建置日期與 Git 提交編號。
-- GPU Guard 的驅動事件改用彩色文字列出，可以直接選取複製。
+- GPU Guard 的驅動事件與 Health Guard 的問題改用彩色文字列出，可以直接選取複製。
 
 **修正**
 

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -115,13 +114,7 @@ namespace GuardCenter
                     : "Health Guard 已關閉，開啟後會讀取系統記錄。", null, false);
                 return;
             }
-            for (int i = 0; i < problems.Count; i++)
-            {
-                HealthProblem problem = problems[i];
-                AddCard(problem.Rule.Title, FormatHealthGuardProblem(problem, HealthGuardVisibleOccurrences),
-                    CreateUacGuardBadge(problem.Occurrences.Count + " 次",
-                        GetHealthGuardBrush(problem.Rule.Severity)), false);
-            }
+            AddSelectableTextCard(FormatHealthGuardLines(problems, HealthGuardVisibleOccurrences));
         }
 
         private static Brush GetHealthGuardBrush(HealthSeverity severity)
@@ -131,38 +124,36 @@ namespace GuardCenter
                 : MutedBrush;
         }
 
-        internal static string FormatHealthGuardProblem(HealthProblem problem, int maximumOccurrences)
+        internal static List<List<KeyValuePair<string, Brush>>> FormatHealthGuardLines(
+            IList<HealthProblem> problems, int maximumOccurrences)
         {
-            var text = new StringBuilder(problem.Rule.Description);
-            for (int i = 0; i < problem.Occurrences.Count && i < maximumOccurrences; i++)
+            var lines = new List<List<KeyValuePair<string, Brush>>>();
+            for (int i = 0; i < problems.Count; i++)
             {
-                HealthOccurrence item = problem.Occurrences[i];
-                text.AppendLine().Append(item.Time.ToString("yyyy-MM-dd HH:mm:ss"));
-                if (item.Detail.Length > 0)
+                HealthProblem problem = problems[i];
+                if (i > 0) AddTextLine(lines, string.Empty, TextBrush);
+                AddTextLine(lines, problem.Rule.Title, GetHealthGuardBrush(problem.Rule.Severity));
+                AddTextPart(lines, "  " + problem.Occurrences.Count + " 次", SubtleBrush);
+                AddTextLine(lines, "    " + problem.Rule.Description, MutedBrush);
+                for (int j = 0; j < problem.Occurrences.Count && j < maximumOccurrences; j++)
                 {
-                    text.Append("  ").Append(item.Detail);
+                    HealthOccurrence item = problem.Occurrences[j];
+                    AddTextLine(lines, "    " + item.Time.ToString("yyyy-MM-dd HH:mm:ss"), NavIconBrush);
+                    if (item.Detail.Length > 0) AddTextPart(lines, "  " + item.Detail, TextBrush);
+                }
+                if (problem.Occurrences.Count > maximumOccurrences)
+                {
+                    AddTextLine(lines, "    另有 " + (problem.Occurrences.Count - maximumOccurrences)
+                        + " 次較早的紀錄，按「複製紀錄」可取得完整清單。", SubtleBrush);
                 }
             }
-            if (problem.Occurrences.Count > maximumOccurrences)
-            {
-                text.AppendLine().Append("另有 ").Append(problem.Occurrences.Count - maximumOccurrences)
-                    .Append(" 次較早的紀錄。");
-            }
-            return text.ToString();
+            return lines;
         }
 
         internal static string FormatHealthGuardReport(IList<HealthProblem> problems)
         {
-            var text = new StringBuilder();
-            for (int i = 0; i < problems.Count; i++)
-            {
-                text.Append(problems[i].Rule.Title).Append("（").Append(problems[i].Occurrences.Count)
-                    .AppendLine(" 次）").AppendLine(FormatHealthGuardProblem(problems[i], int.MaxValue))
-                    .AppendLine();
-            }
-            return text.ToString().TrimEnd();
+            return JoinTextLines(FormatHealthGuardLines(problems, int.MaxValue));
         }
-
         private async void RefreshHealthGuardPortsAsync(TextBlock target)
         {
             string text;
