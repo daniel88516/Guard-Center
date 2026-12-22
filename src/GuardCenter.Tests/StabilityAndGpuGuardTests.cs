@@ -40,7 +40,7 @@ namespace GuardCenter.Tests
             Run("GPU Guard ignores history and disabled state when notifying",
                 GpuGuardDoesNotNotifyForHistory);
             Run("GPU Guard settings persist", GpuGuardSettingsPersist);
-            Run("launcher keeps the current and previous version only", LauncherRemovesOldVersions);
+            Run("launcher keeps the current version only", LauncherRemovesOldVersions);
         }
 
         private static string CreateTestFolder()
@@ -564,7 +564,6 @@ namespace GuardCenter.Tests
                     Directory.CreateDirectory(Path.Combine(folder, "Assets"));
                     File.WriteAllText(Path.Combine(folder, "Guard Center.exe"), "exe");
                     File.WriteAllText(Path.Combine(folder, "Assets", "file"), "data");
-                    Directory.SetCreationTimeUtc(folder, new DateTime(2026, 10, 1 + i, 0, 0, 0, DateTimeKind.Utc));
                 }
                 string state = Path.Combine(root, "State", "Shared");
                 Directory.CreateDirectory(state);
@@ -573,14 +572,13 @@ namespace GuardCenter.Tests
                 Directory.CreateDirectory(unknown);
                 Directory.CreateDirectory(Path.Combine(root, new string((char)49, 24) + ".removing"));
 
-                // The newest folder is current, the next one is the fallback, and one older version is in use.
                 using (File.OpenRead(Path.Combine(root, names[1], "Guard Center.exe")))
                 {
                     PackageCleanup.RemoveOldVersions(root, Path.Combine(root, names[5]));
                 }
 
                 AssertTrue(Directory.Exists(Path.Combine(root, names[5])), "the current version stays");
-                AssertTrue(Directory.Exists(Path.Combine(root, names[4])), "the previous version stays");
+                AssertFalse(Directory.Exists(Path.Combine(root, names[4])), "the previous version is removed");
                 AssertTrue(File.Exists(Path.Combine(root, names[1], "Assets", "file")),
                     "a version in use stays whole");
                 AssertFalse(Directory.Exists(Path.Combine(root, names[0])), "the oldest version is removed");

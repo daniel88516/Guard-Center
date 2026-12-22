@@ -1214,7 +1214,7 @@ src\bin\Debug\net10.0-windows\Guard Center.exe
 .NET 10 執行環境展開至 `%LOCALAPPDATA%\Guard Center\Portable`，再啟動主程式。
 因此使用者不需安裝 .NET Desktop Runtime、開啟 IDE 或自行編譯。
 一般設定存於 `%LOCALAPPDATA%\Guard Center\Portable\State\Shared\settings.ini`；
-更新或移動 exe 時仍可沿用設定。正常啟動後只保留目前版本與前一個版本的展開檔，更舊的會自動刪除，使用中的除外。
+更新或移動 exe 時仍可沿用設定。正常啟動後只保留目前版本的展開檔，舊版會自動刪除，使用中的除外。
 
 UAC Guard 等特殊功能仍可能需要相應硬體、驅動、額外元件與使用者授權。
 目前尚未提供公開的 GitHub Release 或安裝程式。

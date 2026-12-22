@@ -1030,7 +1030,7 @@ Build messages are in English; the window stays open after success or failure un
 
 On first launch on Windows x64, the single-file launcher automatically extracts the bundled program files and .NET 10 runtime to `%LOCALAPPDATA%\Guard Center\Portable`, then starts the main program.
 Users therefore do not need to install the .NET Desktop Runtime, open an IDE, or compile the program themselves.
-Normal settings are stored in `%LOCALAPPDATA%\Guard Center\Portable\State\Shared\settings.ini` and remain available if the exe is updated or moved. After a normal launch, only the current version and the one before it are kept there; older extracted versions are removed unless they are in use.
+Normal settings are stored in `%LOCALAPPDATA%\Guard Center\Portable\State\Shared\settings.ini` and remain available if the exe is updated or moved. After a normal launch, only the current version is kept there; earlier extracted versions are removed unless they are in use.
 
 Special features such as UAC Guard may still require suitable hardware, drivers, additional components, and user authorization.
 There is currently no public GitHub Release or installer.
