@@ -316,7 +316,7 @@ namespace GuardCenter
         private HealthRule AddEventNoLock(SystemEvent item)
         {
             HealthRule rule = HealthRules.Find(item.Provider, item.EventId);
-            if (rule == null || !recordIds.Add(item.RecordId))
+            if (rule == null || (rule.Applies != null && !rule.Applies(item)) || !recordIds.Add(item.RecordId))
             {
                 return null;
             }
@@ -328,9 +328,24 @@ namespace GuardCenter
             return rule;
         }
 
+        private int CountLastDayNoLock(HealthRule rule, DateTime end)
+        {
+            int count = 0;
+            for (int i = 0; i < events.Count; i++)
+            {
+                if (events[i].Time <= end && end - events[i].Time < TimeSpan.FromDays(1)
+                    && ReferenceEquals(HealthRules.Find(events[i].Provider, events[i].EventId), rule))
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
         private void OnEvent(SystemEvent item)
         {
             HealthRule rule;
+            bool notify;
             lock (sync)
             {
                 if (disposed || !running)
@@ -338,6 +353,7 @@ namespace GuardCenter
                     return;
                 }
                 rule = AddEventNoLock(item);
+                notify = rule != null && rule.Notify && CountLastDayNoLock(rule, item.Time) >= rule.NotifyAfter;
             }
             if (rule == null)
             {
@@ -355,7 +371,7 @@ namespace GuardCenter
             else
             {
                 RememberSeen();
-                if (rule.Notify)
+                if (notify)
                 {
                     Notify(rule, detail);
                 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace GuardCenter
@@ -20,6 +21,11 @@ namespace GuardCenter
         // Reported when it happens, or at the next start when Guard Center was not running.
         public bool Notify;
         public bool NotifyAfterRestart;
+        // A notification needs this many occurrences within a day.
+        public int NotifyAfter = 1;
+        // Windows writes the event as information, also when nothing is wrong.
+        public bool Informational;
+        public Predicate<SystemEvent> Applies;
         public Dictionary<string, int[]> Events =
             new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
     }
@@ -29,6 +35,10 @@ namespace GuardCenter
     {
         internal const string NetworkPorts = "network-ports";
         internal const string UnexpectedRestart = "unexpected-restart";
+        internal const string ShortSleep = "short-sleep";
+        private const string WakeProvider = "Microsoft-Windows-Power-Troubleshooter";
+        private const string PowerButtonWake = "1";
+        private static readonly TimeSpan ShortSleepLimit = TimeSpan.FromMinutes(2);
 
         public static readonly IReadOnlyList<HealthRule> All = new List<HealthRule>
         {
@@ -106,6 +116,18 @@ namespace GuardCenter
             },
             new HealthRule
             {
+                Id = ShortSleep,
+                Title = "剛睡著就被喚醒",
+                Severity = HealthSeverity.Warning,
+                Description = "電腦睡眠不到兩分鐘就醒來。反覆發生時，電腦整晚都不會真的睡著。可在裝置管理員開啟喚醒來源的內容，於「電源管理」取消「允許這個裝置喚醒電腦」；接在它上面的鍵盤與滑鼠可能也會無法再喚醒電腦。",
+                Notify = true,
+                NotifyAfter = 3,
+                Informational = true,
+                Applies = IsShortSleep,
+                Events = { { WakeProvider, new[] { 1 } } }
+            },
+            new HealthRule
+            {
                 Id = "low-memory",
                 Title = "虛擬記憶體不足",
                 Severity = HealthSeverity.Warning,
@@ -155,17 +177,45 @@ namespace GuardCenter
         // Event ids are checked in Find: Windows limits how many conditions one query can have.
         public static string CreateSelector()
         {
+            return "(((" + CreateProviderCondition(false) + ") and (Level=1 or Level=2 or Level=3)) or "
+                + CreateProviderCondition(true) + ")";
+        }
+
+        private static string CreateProviderCondition(bool informational)
+        {
             var providers = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < All.Count; i++)
             {
-                providers.UnionWith(All[i].Events.Keys);
+                if (All[i].Informational == informational)
+                {
+                    providers.UnionWith(All[i].Events.Keys);
+                }
             }
             var conditions = new List<string>();
             foreach (string provider in providers)
             {
                 conditions.Add("Provider[@Name='" + provider + "']");
             }
-            return "((" + string.Join(" or ", conditions) + ") and (Level=1 or Level=2 or Level=3))";
+            return string.Join(" or ", conditions);
+        }
+
+        // Windows records every wake. Only a sleep that ended at once is a problem, and not when
+        // someone pressed the power button.
+        private static bool IsShortSleep(SystemEvent item)
+        {
+            TimeSpan slept;
+            return TryGetSleepTime(item, out slept) && slept < ShortSleepLimit
+                && GetValue(item, 12) != PowerButtonWake;
+        }
+
+        private static bool TryGetSleepTime(SystemEvent item, out TimeSpan slept)
+        {
+            DateTime start;
+            DateTime end;
+            bool valid = DateTime.TryParse(GetValue(item, 0), CultureInfo.InvariantCulture, DateTimeStyles.None, out start)
+                & DateTime.TryParse(GetValue(item, 1), CultureInfo.InvariantCulture, DateTimeStyles.None, out end);
+            slept = valid ? end - start : TimeSpan.Zero;
+            return valid && slept >= TimeSpan.Zero;
         }
 
         public static string FormatDetail(SystemEvent item)
@@ -188,6 +238,15 @@ namespace GuardCenter
                     if (name.Length > 0) names.Add(name);
                 }
                 return names.Count == 0 ? string.Empty : "用量最高：" + string.Join("、", names);
+            }
+            if (string.Equals(item.Provider, WakeProvider, StringComparison.OrdinalIgnoreCase))
+            {
+                TimeSpan slept;
+                TryGetSleepTime(item, out slept);
+                // The device, or the program that set a wake timer.
+                string source = GetValue(item, 14).Length > 0 ? GetValue(item, 14) : GetValue(item, 18);
+                return "睡了 " + (int)slept.TotalSeconds + " 秒，喚醒來源："
+                    + (source.Length > 0 ? source : "不明");
             }
             if (string.Equals(item.Provider, "Tcpip", StringComparison.OrdinalIgnoreCase))
             {

@@ -15,6 +15,7 @@ namespace GuardCenter.Tests
             Run("Health Guard notifies once per problem type", HealthGuardNotifiesOnce);
             Run("Health Guard reports only new crashes after a restart", HealthGuardReportsMissedCrash);
             Run("Health Guard reports ports only when many are in use", HealthGuardChecksPortUse);
+            Run("Health Guard reports a computer that cannot stay asleep", HealthGuardReportsShortSleeps);
             Run("Health Guard settings persist", HealthGuardSettingsPersist);
             Run("Codex lookup repeats only when its processes change", CodexLookupRunsOnlyAfterChanges);
             Run("a failed authorization is retried less and less often", AuthorizationRetryBacksOff);
@@ -273,6 +274,53 @@ namespace GuardCenter.Tests
                     AssertTrue(sent[0].Contains("leaky 16000"), "the notification names the program");
                 });
                 AssertEqual(2, HealthState.Load(path).Notes.Count, "the readings survive a restart");
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
+        private static SystemEvent CreateWakeEvent(long id, DateTime wake, int seconds, string type, string source, string timer)
+        {
+            var values = new string[21];
+            for (int i = 0; i < values.Length; i++) values[i] = "0";
+            values[0] = wake.AddSeconds(-seconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            values[1] = wake.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            values[12] = type;
+            values[14] = source;
+            values[18] = timer;
+            return CreateSystemEvent(id, wake, "Microsoft-Windows-Power-Troubleshooter", 1, values);
+        }
+
+        private static void HealthGuardReportsShortSleeps()
+        {
+            string folder = CreateTestFolder();
+            try
+            {
+                var source = new FakeSystemEventSource();
+                DateTime now = DateTime.Now;
+                source.History.Add(CreateWakeEvent(1, now.AddDays(-2), 14, "5", "Router", ""));
+                source.History.Add(CreateWakeEvent(2, now.AddDays(-2), 28800, "5", "Router", ""));
+                WithHealthGuard(source, new FakePortUsageReader(), new HealthGuardSettings(),
+                    Path.Combine(folder, "health-guard.json"), delegate(HealthGuardModule module, List<string> sent)
+                {
+                    source.Received(CreateWakeEvent(3, now.AddMinutes(-9), 3600, "5", "Router", ""));
+                    source.Received(CreateWakeEvent(4, now.AddMinutes(-8), 20, "1", "", ""));
+                    source.Received(CreateSystemEvent(5, now, "Microsoft-Windows-Power-Troubleshooter", 1));
+                    source.Received(CreateWakeEvent(6, now.AddMinutes(-7), 15, "5", "Router", ""));
+                    source.Received(CreateWakeEvent(7, now.AddMinutes(-5), 119, "0", "", "Updater"));
+                    AssertEqual(0, sent.Count, "a normal sleep, the power button and single cases stay quiet");
+                    source.Received(CreateWakeEvent(8, now.AddMinutes(-1), 16, "0", "", ""));
+                    AssertEqual(1, sent.Count, "the third short sleep within a day is reported");
+
+                    List<HealthProblem> problems = module.GetProblems();
+                    AssertEqual(1, problems.Count, "one kind of problem");
+                    AssertEqual(HealthRules.ShortSleep, problems[0].Rule.Id, "the sleep rule");
+                    AssertEqual("睡了 16 秒，喚醒來源：不明|睡了 119 秒，喚醒來源：Updater|睡了 15 秒，喚醒來源：Router|睡了 14 秒，喚醒來源：Router",
+                        string.Join("|", problems[0].Occurrences.ConvertAll(delegate(HealthOccurrence item) { return item.Detail; })),
+                        "only short sleeps are listed, with their source");
+                });
             }
             finally
             {
