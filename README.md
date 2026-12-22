@@ -62,6 +62,111 @@ Guard Center is built with **C# / .NET 10 / WPF**.
 
 ---
 
+# Handoff notes for AI agents
+
+This README is also the progress report of the project. Read this section and "Progress" below first; the behavior of each feature is described from "Main features" on.
+After changing the program, update "Progress" and the description of the feature in both README files.
+
+## Principles
+
+- **Resident and lightweight**: Guard Center runs in the background all day and must not use many resources. Let Windows report changes instead of polling. If a regular check is needed, make its interval long. Measure idle CPU and memory before and after adding a feature.
+- **Keep the interface responsive**: hardware commands, closing processes and app scans run in the background.
+- **Report, do not change**: GPU Guard and Health Guard only read and notify. Features that change the system run only when the user turns them on.
+- **Git keeps the versions**: no v1/v2 copies or old exe files on the computer.
+
+## Code map
+
+Start: `src\App.xaml.cs` → `GuardCenterController` (creates all modules, the settings and the tray icon) → `MainWindow` (the interface).
+
+| Location (under `src\`) | Contents |
+| --- | --- |
+| `Shared\GUI.cs` | The controller, the tray menu and most pages, about 11,000 lines. `SelectModule` maps each page number to its page |
+| `Shared\GpuGuardUI.cs`, `HealthGuardUI.cs`, `LinkGuardUI.cs`, `DeviceGuardWindows.cs` | Pages and windows with their own file |
+| `Shared\Settings.cs` | Reads and writes all settings (`settings.ini`) |
+| `Shared\SystemEventSource.cs`, `RegistryKeyWatcher.cs` | Subscriptions to System log events and registry changes. Prefer these to polling in new features |
+| `Shared\MemoryTrimmer.cs`, `CrashGuard.cs`, `AppLog.cs` | Returning memory, restarting after a crash, the log |
+| `Shared\Applications\` | App catalog, identity and actions, shared by App Guard, Game Helper and Link Guard |
+| `Modules\<name>\` | The logic of each Guard, without its settings page |
+| `Modules\PowerGuard\PowerModeProfiles.cs`, `PowerModeRemote.cs` | Performance modes and the named pipe for `power-mode.ps1` |
+| `Tools\PortableLauncher\`, `Tools\UacGuardHost\` | The single-file launcher and the protected UAC Guard host |
+| `GuardCenter.Tests\` | A test program of its own, without a test framework |
+
+Live settings, the log and state files are in `%LOCALAPPDATA%\Guard Center\Portable\State\Shared`.
+
+## Test and deploy
+
+```powershell
+dotnet build "src\GuardCenter.Tests\GuardCenter.Tests.csproj" -c Release
+& "src\GuardCenter.Tests\bin\Release\net10.0-windows\GuardCenter.Tests.exe"
+```
+
+- Without an argument this runs the full suite in about 10 seconds. A name runs one part, such as `resident-cost-test` or `main-window-page-test`. `GuardCenter.Tests\Program.cs` has the full list.
+- `main-window-page-test` is not part of the full suite. Run it as well after changing page code.
+- Tests with `live` in the name, and `write-current`, read or change the real system and hardware. Run them only when needed.
+- `health-guard-page-snapshot <png>` and `gpu-guard-page-snapshot <png>` draw a page into an image for checking.
+- To deploy, run `build.bat --no-pause` after the tests pass, close the running Guard Center, and open the new `Guard Center.exe`.
+- When Guard Center restarts, Audio Guard may set the volume to 0, depending on its settings, and the performance mode returns to the default. Make sure that no sound is playing, and avoid needless restarts.
+
+## Easy mistakes
+
+- Tests must not create the real `App`. It activates the running Guard Center, or starts every module.
+- After an `await`, page code must check that the same page is still open and the window is not closed, and must handle exceptions. An exception that leaves an `async void` method ends the program.
+- Some desktop apps give their child processes a private view of the registry and AppData. When deploying from such an app, start Guard Center through `explorer.exe`.
+- Keep the line endings and BOM of each file.
+- `AGENTS.md`, `settings.ini` and the exe are not in Git. This repository is public, so do not add personal data or passwords.
+
+## Considered but not done
+
+- Closing the main window for real to save memory: 146 MB → 145 MB when measured, so it does not help.
+- Quick switching of the default audio device, and managing tray icons: dedicated tools exist, and there is no need at the moment.
+
+---
+
+# Progress
+
+## 2026-12-22
+
+**Resource use** (idle in the tray, main window not opened yet, measured on the development computer)
+
+| | Before | After |
+| --- | --- | --- |
+| CPU (one core) | 2.62% | 0.24% |
+| Memory (private) | 173 MB | 24 MB |
+
+Checks at fixed intervals were replaced by notifications from Windows, and memory used by the startup scans is returned to the system.
+
+**Added**
+
+- GPU Guard: records NVIDIA driver resets and errors, and warns before virtual memory runs out.
+- Health Guard: lists problems that Windows writes only to the System log, including a computer that wakes as soon as it sleeps.
+- Power Guard performance modes and `power-mode.ps1`.
+- A brightness slider in the tray menu.
+- The gsudo installer is included in the single file, so setting up a new computer needs no network.
+- Automatic restart after a crash, and a log that is kept across versions.
+
+**Fixed**
+
+- App Guard waits until an app has closed before it starts the app again. The window stays usable meanwhile, and Restart asks first.
+- The Codex mode of UAC Guard no longer starts PowerShell every five seconds, which used about 8% of a core.
+- A status query that times out after a UAC Guard action no longer ends the program.
+- Changing the authorization mode now says so when the old administrator session could not be ended.
+- Late results from VSR Guard or UAC Guard no longer replace the page or status line that is open now.
+- Display Guard retries short DDC/CI transmission errors and sends one command at a time to each monitor.
+- One folder without access no longer empties the whole app list.
+- Settings are written to a temporary file first, so an interrupted write cannot damage them.
+
+**Other**
+
+- Moved from .NET 8 to .NET 10.
+- Removed 21 unused methods.
+
+**Known limits**
+
+- After the main window has been opened, memory stays at about 96 MB. Closing the window instead of hiding it made almost no difference, so it is still hidden.
+- The slider mouse wheel test needs an uncovered test window. It fails while the Start menu is open.
+
+---
+
 # Main features
 
 ## Audio Guard
@@ -223,6 +328,8 @@ Enabling this feature prevents that full-width/half-width toggle.
 
 Shift and Space still reach the active application normally; the keys themselves are not blocked.
 
+The Microsoft and ASUS Chinese input methods are supported. Windows tells Guard Center when the setting changes, and Guard Center changes it back. A backup check runs every 10 seconds.
+
 ## Disable the five-Shift Sticky Keys shortcut
 
 Disables the Windows shortcut:
@@ -359,11 +466,18 @@ Expand an app to see information such as:
 
 Depending on the information available for an app, you can:
 
-- Launch the app
-- Open related locations
-- Manage running processes
+- Open, Run as admin
+- Restart
 - Terminate
+- Location, Copy path
+- Modify/repair
 - Uninstall
+
+### Restart
+
+Closes the app, waits until its process has ended, and starts it again.
+
+Unsaved work in the app is lost, so you are asked to confirm first.
 
 ### Terminate
 
@@ -567,7 +681,42 @@ Power Guard temporarily prevents Windows from sleeping automatically due to inac
 
 It uses the Windows Power Request API.
 
-**It does not directly change your existing Windows power plan.**
+**Keep awake does not change the Windows power plan. The performance modes copy the original plan into separate Guard Center plans, and the original is kept so that you can restore it.**
+
+## Performance modes
+
+Each mode has recommended settings that you can also customize:
+
+| Mode | Display off | Sleep when idle | Hibernate | CPU / GPU |
+| --- | --- | --- | --- | --- |
+| Always-on Server | 3 minutes | Never | Never | Dynamic power saving, full computing power under load |
+| Balanced | 10 minutes | 60 minutes | From the original plan | Normal dynamic management |
+| Performance | 15 minutes | 60 minutes | From the original plan | EPP prefers performance; maximum CPU state stays at 100% |
+
+The modes are off until you apply one for the first time. You can choose a default mode, which is applied again each time Guard Center starts.
+
+- For hibernate, minimum CPU state, EPP, and PCIe ASPM, `-1` means the value of the original plan.
+- Only the plugged-in (AC) settings are changed. Battery (DC) settings stay as they were, and Modern Standby may add its own limits.
+- Guard Center never switches modes on its own because of a running job.
+
+### Command line
+
+Guard Center must be running, because `power-mode.ps1` controls it through a named pipe:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" status
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" set server
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" default server
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" restore
+```
+
+`set` also accepts `balanced` and `performance`. `restore` returns to the original Windows power plan.
+
+### Scripts and AI agents
+
+1. Before a long job, save `Mode` from `status` (not the default mode), then run `set server`.
+2. When all work has really ended, return to the saved mode. Use `restore` if it was `windows`.
+3. If other work may still be running, stay in Server mode. Do not change the default mode for a temporary job.
 
 ## Keep awake
 
@@ -767,11 +916,15 @@ UAC Guard checks:
 - ACLs
 - Current gsudo session
 
-## One-click install/repair
+## One-click setup and repair
 
-When using UAC Guard for the first time, select **One-click install/repair**.
+When using UAC Guard for the first time, select **一鍵初始化這台電腦** (set up this computer). On a computer that is already set up, the button is **一鍵檢查／修復** (check and repair).
 
-Guard Center creates the required protected components.
+The single-file version includes the .NET runtime and the official gsudo 2.6.1 x64 installer, so you do not need WinGet or a separate gsudo download.
+
+Guard Center checks the SHA-256 of the included installer, installs gsudo, creates the protected host, its file permissions and the authorization task, then starts the selected mode and checks that it works.
+
+On a new computer, copy `Guard Center.exe` and run the setup once. The Codex desktop app must already be installed; if it is closed, authorization starts when it opens.
 
 This step asks for Windows UAC authorization once.
 
@@ -793,6 +946,8 @@ Authorization is limited to:
 When Codex exits, the authorized session is revoked.
 
 The next time Codex starts, Guard Center binds authorization to its new PID.
+
+It looks again only when a Codex or ChatGPT process starts or ends. A failed authorization is retried after 10 seconds and then less often, up to every five minutes.
 
 This mode provides stronger isolation.
 
@@ -867,13 +1022,9 @@ Guard Center creates a system tray icon when it starts.
 The tray provides quick access to:
 
 - Open Guard Center
-- Power Guard
-- Keep awake
-- Keep display on
-- Power Guard duration
-- Screen Crosshair
-- Zero playback devices now
-- Open Device Guard
+- Power Guard: open the page, keep awake, keep display on, duration
+- Screen crosshair
+- Brightness slider for all supported monitors
 - Exit
 
 Double-click the tray icon to reopen the main window.
@@ -1081,6 +1232,7 @@ For example:
 
 - The app catalog loads in the background
 - Display topology refreshes in response to events
+- Windows reports changes of audio devices, input method settings and the System log, so they are not polled
 - Audio sessions update only when the relevant pages need them
 - Display DDC operations do not block the UI
 - Game Helper scans All apps only when it is first opened

@@ -62,6 +62,111 @@ Guard Center 採用 **C# / .NET 10 / WPF** 開發。
 
 ---
 
+# 給 AI 的接手說明
+
+這份 README 同時是專案的進度報告。接手時先讀這一節與下面的「更新進度」，各功能的行為寫在「主要功能」之後。
+改完程式後，請同時更新中英文 README 的「更新進度」與對應的功能說明。
+
+## 原則
+
+- **常駐、輕量**：Guard Center 整天在背景執行，不能佔用太多資源。能由 Windows 通知的就不要輪詢；必須定時檢查時，間隔要拉長。加入新功能前後都要量閒置 CPU 與記憶體。
+- **不阻塞介面**：硬體命令、關閉程序、掃描 App 都在背景執行。
+- **只回報，不擅自修改**：GPU Guard 與 Health Guard 只讀取與提醒；會改動系統的功能，必須由使用者自己開啟。
+- **版本交給 Git**：不在本機另外保留 v1、v2 或舊的 exe。
+
+## 程式碼地圖
+
+啟動流程：`src\App.xaml.cs` → `GuardCenterController`（建立所有模組、設定與系統匣）→ `MainWindow`（畫面）。
+
+| 位置（`src\` 底下） | 內容 |
+| --- | --- |
+| `Shared\GUI.cs` | 控制器、系統匣選單與大部分頁面，約 11,000 行。`SelectModule` 決定每個頁面編號對應的畫面 |
+| `Shared\GpuGuardUI.cs`、`HealthGuardUI.cs`、`LinkGuardUI.cs`、`DeviceGuardWindows.cs` | 各自獨立的頁面與視窗 |
+| `Shared\Settings.cs` | 所有設定的讀寫（`settings.ini`） |
+| `Shared\SystemEventSource.cs`、`RegistryKeyWatcher.cs` | 訂閱系統記錄事件、登錄檔變更；新功能優先使用這兩個，不要自己輪詢 |
+| `Shared\MemoryTrimmer.cs`、`CrashGuard.cs`、`AppLog.cs` | 歸還記憶體、閃退後重新啟動、記錄檔 |
+| `Shared\Applications\` | App 清單、辨識與操作，App Guard、Game Helper 與 Link Guard 共用 |
+| `Modules\<名稱>\` | 每個 Guard 的邏輯，不含設定頁面 |
+| `Modules\PowerGuard\PowerModeProfiles.cs`、`PowerModeRemote.cs` | 性能模式與 `power-mode.ps1` 的 Named Pipe |
+| `Tools\PortableLauncher\`、`Tools\UacGuardHost\` | 單檔啟動器、UAC Guard 的受保護監護程式 |
+| `GuardCenter.Tests\` | 自製測試程式，不使用測試框架 |
+
+執行中的設定、記錄檔與狀態在 `%LOCALAPPDATA%\Guard Center\Portable\State\Shared`。
+
+## 測試與部署
+
+```powershell
+dotnet build "src\GuardCenter.Tests\GuardCenter.Tests.csproj" -c Release
+& "src\GuardCenter.Tests\bin\Release\net10.0-windows\GuardCenter.Tests.exe"
+```
+
+- 不加參數是完整測試，約 10 秒。加上名稱只跑一部分，例如 `resident-cost-test`、`main-window-page-test`；完整清單在 `GuardCenter.Tests\Program.cs`。
+- `main-window-page-test` 不在完整測試內，修改頁面程式後要另外執行。
+- 名稱含 `live` 的測試與 `write-current` 會讀取或操作真正的系統與硬體，需要時才執行。
+- `health-guard-page-snapshot <png>` 與 `gpu-guard-page-snapshot <png>` 可以把頁面畫成圖片檢查。
+- 部署：測試通過後執行 `build.bat --no-pause`，關閉執行中的 Guard Center，再開啟新的 `Guard Center.exe`。
+- 重新啟動 Guard Center 時，Audio Guard 可能依設定把音量歸零，性能模式會回到開機預設。先確認沒有正在播放的聲音，並避免不必要的重新啟動。
+
+## 容易出錯的地方
+
+- 測試不能建立真正的 `App`：它會叫出執行中的 Guard Center，或啟動所有模組。
+- 頁面程式在 `await` 之後，要先確認使用者還在同一頁、視窗還沒關閉，並處理例外；`async void` 漏掉的例外會讓整個程式結束。
+- 有些桌面 App 會讓子程序看到自己專用的登錄檔與 AppData。從這類 App 部署時，請透過 `explorer.exe` 啟動 Guard Center。
+- 修改檔案時保留原本的換行格式與 BOM。
+- `AGENTS.md`、`settings.ini` 與 exe 不放進 Git。這個 repo 是公開的，不要寫入個人資料或密碼。
+
+## 評估過但沒有做
+
+- 真的關閉主視窗來節省記憶體：實測 146 MB → 145 MB，沒有效果。
+- 快速切換預設音訊裝置、管理系統匣圖示：已有專門的工具，目前沒有需求。
+
+---
+
+# 更新進度
+
+## 2026-12-22
+
+**資源用量**（閒置在系統匣、尚未開過主視窗，於開發機實測）
+
+| 項目 | 更新前 | 更新後 |
+| --- | --- | --- |
+| CPU（單一核心） | 2.62% | 0.24% |
+| 記憶體（Private） | 173 MB | 24 MB |
+
+做法是把固定間隔的輪詢改成由 Windows 主動通知，並把啟動掃描用掉的記憶體還給系統。
+
+**新增**
+
+- GPU Guard：記錄 NVIDIA 驅動重置與錯誤，並在虛擬記憶體快用完時提醒。
+- Health Guard：列出只寫在系統記錄裡的問題，包括電腦剛睡著就被喚醒。
+- Power Guard 性能模式與 `power-mode.ps1`。
+- 系統匣的螢幕亮度滑桿。
+- 單檔版內建 gsudo 安裝檔，新電腦初始化不需要網路。
+- 閃退後自動重新啟動；記錄檔跨版本保留。
+
+**修正**
+
+- App Guard 重新啟動 App 時，會等舊的程序關閉後才啟動新的；過程中視窗仍可操作，並會先要求確認。
+- UAC Guard 的 Codex 模式不再每 5 秒啟動一次 PowerShell（約占單一核心 8%）。
+- UAC Guard 操作後若狀態查詢逾時，不再造成整個程式結束。
+- 切換授權模式時，如果原本的管理員工作階段沒有終止，會明確告知。
+- VSR Guard 或 UAC Guard 的結果較晚回來時，不再蓋掉目前開啟的頁面或狀態列。
+- Display Guard 會重試短暫的 DDC/CI 傳輸錯誤，每台螢幕一次只送一個命令。
+- 一個無法存取的資料夾不再讓整個 App 清單變成空白。
+- 設定檔先寫入暫存檔再取代，避免寫到一半時損壞。
+
+**其他**
+
+- 從 .NET 8 升級到 .NET 10。
+- 移除 21 個沒有使用的方法。
+
+**已知限制**
+
+- 開過主視窗後，記憶體會停在約 96 MB。實測關閉視窗與隱藏視窗幾乎沒有差別，因此維持隱藏。
+- 滑桿的滑鼠滾輪測試需要測試視窗沒有被遮住；開始功能表開著時會失敗。
+
+---
+
 # 主要功能
 
 ## Audio Guard
@@ -233,6 +338,8 @@ Microsoft 注音等中文輸入法中：
 
 Shift 與 Space 本身仍然會正常傳給目前程式，因此不會直接把這兩個按鍵封鎖。
 
+支援 Microsoft 與 ASUS 的中文輸入法。設定被改動時由 Windows 通知 Guard Center 改回來，另外每 10 秒備援檢查一次。
+
 ## 停用連按五次 Shift 啟動相黏鍵
 
 停用 Windows 的：
@@ -377,11 +484,18 @@ Guard Center 會盡量將實際上屬於同一個應用程式的不同來源資�
 
 依照該 App 可以取得的資訊不同，可以執行：
 
-- 啟動 App
-- 開啟相關位置
-- 管理執行中的 Process
+- Open、Run as admin
+- Restart
 - Terminate
+- Location、Copy path
+- Modify/repair
 - Uninstall
+
+### Restart
+
+關閉該 App，等它的程序結束後再重新啟動。
+
+App 內未儲存的內容會遺失，因此執行前會要求確認。
 
 ### Terminate
 
@@ -954,6 +1068,8 @@ Codex 結束後，授權 Session 會被撤銷。
 
 下一次 Codex 啟動後，Guard Center 會重新綁定新的 PID。
 
+只有在 Codex 或 ChatGPT 的程序啟動或結束時才會重新偵測。授權失敗時 10 秒後重試，之後逐漸拉長到最多 5 分鐘一次。
+
 這是隔離程度較高的模式。
 
 ## Guard Center 生命週期
@@ -1033,13 +1149,9 @@ Guard Center 啟動後會建立 System Tray Icon。
 系統匣可以快速操作：
 
 - Open Guard Center
-- Power Guard
-- 保持清醒
-- 螢幕恆亮
-- Power Guard Duration
-- Screen Crosshair
-- Zero playback devices now
-- Open Device Guard
+- Power Guard：開啟頁面、保持清醒、螢幕恆亮、保持時間
+- Screen crosshair
+- 螢幕亮度滑桿：一次調整所有支援的螢幕
 - Exit
 
 雙擊 Tray Icon 可以重新打開主視窗。
@@ -1265,6 +1377,7 @@ Guard Center 的設計原則不是「啟動後一直掃描整台電腦」。
 
 - App Catalog 使用背景載入
 - Display topology 使用事件式刷新
+- 音訊裝置、輸入法設定與系統記錄的變化由 Windows 主動通知，不需要持續輪詢
 - Audio Session 只在相關頁面需要時更新
 - Display DDC 操作不阻塞 UI
 - Game Helper 的 All Apps 第一次開啟才掃描
