@@ -16,6 +16,8 @@ namespace GuardCenter.Tests
             Run("Health Guard reports only new crashes after a restart", HealthGuardReportsMissedCrash);
             Run("Health Guard reports ports only when many are in use", HealthGuardChecksPortUse);
             Run("Health Guard settings persist", HealthGuardSettingsPersist);
+            Run("Codex lookup repeats only when its processes change", CodexLookupRunsOnlyAfterChanges);
+            Run("a failed authorization is retried less and less often", AuthorizationRetryBacksOff);
         }
 
         private static SystemEvent CreateSystemEvent(long id, DateTime time, string provider, int eventId,
@@ -276,6 +278,62 @@ namespace GuardCenter.Tests
             {
                 Directory.Delete(folder, true);
             }
+        }
+
+        private static void CodexLookupRunsOnlyAfterChanges()
+        {
+            var processes = new List<int>();
+            int lookups = 0;
+            int server = 20;
+            bool fail = false;
+            var lookup = new CodexAppServerLookup(delegate { return new List<int>(processes); }, delegate
+            {
+                lookups++;
+                if (fail) throw new TimeoutException("probe");
+                return System.Threading.Tasks.Task.FromResult(server);
+            });
+            AssertEqual(0, lookup.GetAsync().GetAwaiter().GetResult(), "no process means no server");
+            AssertEqual(0, lookups, "nothing is started while Codex is closed");
+
+            processes.AddRange(new[] { 10, 20 });
+            for (int i = 0; i < 5; i++) AssertEqual(20, lookup.GetAsync().GetAwaiter().GetResult(), "the server is found");
+            AssertEqual(1, lookups, "the same processes are looked up once");
+
+            processes[1] = 30;
+            server = 30;
+            AssertEqual(30, lookup.GetAsync().GetAwaiter().GetResult(), "a restarted server is found");
+            AssertEqual(2, lookups, "a change starts another lookup");
+
+            processes.Add(40);
+            fail = true;
+            try
+            {
+                lookup.GetAsync().GetAwaiter().GetResult();
+                throw new InvalidOperationException("the failed lookup must be reported");
+            }
+            catch (TimeoutException)
+            {
+            }
+            fail = false;
+            AssertEqual(30, lookup.GetAsync().GetAwaiter().GetResult(), "a failed lookup is repeated");
+            AssertEqual(4, lookups, "a failed lookup is not remembered");
+            CodexAppServerLookup.ReadCandidateProcessIds();
+        }
+
+        private static void AuthorizationRetryBacksOff()
+        {
+            var retry = new RetryBackoff(TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(5));
+            DateTime now = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+            AssertTrue(retry.ShouldTry(now), "the first attempt runs at once");
+            retry.Failed(now);
+            AssertFalse(retry.ShouldTry(now.AddSeconds(9)), "a failure waits");
+            AssertTrue(retry.ShouldTry(now.AddSeconds(10)), "ten seconds later it runs again");
+            for (int i = 0; i < 20; i++) retry.Failed(now);
+            AssertFalse(retry.ShouldTry(now.AddMinutes(4)), "the wait grows");
+            AssertTrue(retry.ShouldTry(now.AddMinutes(5)), "but never beyond five minutes");
+            AssertTrue(retry.ShouldTry(now.AddHours(-1)), "a clock set back does not block it");
+            retry.Reset();
+            AssertTrue(retry.ShouldTry(now), "a success starts over");
         }
 
         private static void HealthGuardSettingsPersist()

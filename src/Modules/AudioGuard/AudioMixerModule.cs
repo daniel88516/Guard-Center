@@ -302,6 +302,12 @@ namespace GuardCenter
                         }
                         sessions.Add(session);
                     }
+                    catch (Exception ex) when (ex is InvalidOperationException || ex is COMException)
+                    {
+                        // An app that closes at this moment must not hide the others.
+                        AppLog.WriteRepeating("Audio Mixer", "session:" + ex.Message,
+                            "Reading an app volume failed: " + ex.Message);
+                    }
                     finally
                     {
                         SafeRelease(control);

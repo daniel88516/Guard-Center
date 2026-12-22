@@ -129,6 +129,10 @@ namespace GuardCenter
         private static readonly string GsudoPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "gsudo", "Current", "gsudo.exe");
 
+        private readonly CodexAppServerLookup appServerLookup = new CodexAppServerLookup(
+            CodexAppServerLookup.ReadCandidateProcessIds, FindCodexAppServerProcessIdWithCachedPackageAsync);
+        private static CodexPackageInfo cachedPackage;
+
         internal static string NormalizeAuthorizationMode(string mode)
         {
             return string.Equals(mode, GuardCenterLifecycleMode, StringComparison.OrdinalIgnoreCase)
@@ -337,7 +341,7 @@ namespace GuardCenter
         {
             try
             {
-                int codexPid = await FindCodexAppServerProcessIdAsync();
+                int codexPid = await appServerLookup.GetAsync();
                 if (codexPid <= 0)
                 {
                     return Result(false, "尚未偵測到 Codex app-server；UAC Guard 會在 Codex 啟動後自動授權。");
@@ -1283,6 +1287,19 @@ namespace GuardCenter
             catch
             {
             }
+        }
+
+        // Reading the package starts PowerShell. An update installs into a new folder and removes
+        // the old one, so the known package stays valid while its program exists.
+        private static async Task<int> FindCodexAppServerProcessIdWithCachedPackageAsync()
+        {
+            CodexPackageInfo package = cachedPackage;
+            if (package == null || !File.Exists(package.Executable))
+            {
+                package = await FindCodexPackageAsync();
+                cachedPackage = package;
+            }
+            return package == null ? 0 : await FindCodexAppServerProcessIdAsync(package);
         }
 
         private static async Task<int> FindCodexAppServerProcessIdAsync(CodexPackageInfo package = null)

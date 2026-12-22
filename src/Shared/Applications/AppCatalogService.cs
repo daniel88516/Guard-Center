@@ -3,12 +3,21 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace GuardCenter
 {
     internal sealed class AppCatalogService
     {
+        // One folder without access must not hide every other app.
+        private static readonly EnumerationOptions ReadableSubfolders = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = 0
+        };
+
         public List<AppCatalogItem> GetInstalledApps()
         {
             var apps = new Dictionary<string, AppCatalogItem>(StringComparer.OrdinalIgnoreCase);
@@ -120,7 +129,7 @@ namespace GuardCenter
             string[] shortcuts;
             try
             {
-                shortcuts = Directory.GetFiles(root, "*.lnk", SearchOption.AllDirectories);
+                shortcuts = Directory.GetFiles(root, "*.lnk", ReadableSubfolders);
             }
             catch
             {
@@ -143,7 +152,7 @@ namespace GuardCenter
             string[] urlShortcuts;
             try
             {
-                urlShortcuts = Directory.GetFiles(root, "*.url", SearchOption.AllDirectories);
+                urlShortcuts = Directory.GetFiles(root, "*.url", ReadableSubfolders);
             }
             catch
             {
@@ -567,6 +576,8 @@ namespace GuardCenter
 
         private static ShortcutInfo ResolveShortcut(string shortcutPath)
         {
+            object shell = null;
+            object shortcut = null;
             try
             {
                 Type shellType = Type.GetTypeFromProgID("WScript.Shell");
@@ -575,8 +586,8 @@ namespace GuardCenter
                     return null;
                 }
 
-                object shell = Activator.CreateInstance(shellType);
-                object shortcut = shellType.InvokeMember("CreateShortcut",
+                shell = Activator.CreateInstance(shellType);
+                shortcut = shellType.InvokeMember("CreateShortcut",
                     BindingFlags.InvokeMethod, null, shell, new object[] { shortcutPath });
 
                 Type shortcutType = shortcut.GetType();
@@ -601,6 +612,12 @@ namespace GuardCenter
             catch
             {
                 return null;
+            }
+            finally
+            {
+                // A catalog reads hundreds of shortcuts.
+                if (shortcut != null) Marshal.ReleaseComObject(shortcut);
+                if (shell != null) Marshal.ReleaseComObject(shell);
             }
         }
 
@@ -842,7 +859,7 @@ namespace GuardCenter
                     return picked;
                 }
 
-                string[] all = Directory.GetFiles(folder, "*.exe", SearchOption.AllDirectories);
+                string[] all = Directory.GetFiles(folder, "*.exe", ReadableSubfolders);
                 return PickBestExecutable(all, string.IsNullOrWhiteSpace(appName) ? displayName : appName);
             }
             catch

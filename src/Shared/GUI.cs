@@ -55,6 +55,9 @@ namespace GuardCenter
         private MainWindow mainWindow;
         private Timer uacGuardAutoTimer;
         private int uacGuardAutoTickRunning;
+        private readonly RetryBackoff uacGuardAutoRetry =
+            new RetryBackoff(TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(5));
+        private string uacGuardAutoRetryMode = string.Empty;
         private string lastUacGuardAutoError = string.Empty;
         private Action trayBalloonAction;
         private bool exiting;
@@ -272,7 +275,18 @@ namespace GuardCenter
 
         private async void BeginUacGuardAutomaticAuthorization()
         {
-            if (disposed || settings.UacGuard.AutomaticAuthorizationPaused
+            if (disposed)
+            {
+                return;
+            }
+            string mode = UacGuardModule.NormalizeAuthorizationMode(settings.UacGuard.AuthorizationMode);
+            if (settings.UacGuard.AutomaticAuthorizationPaused || uacGuardAutoRetryMode != mode)
+            {
+                // A repair pauses this check, and another mode needs its own first attempt.
+                uacGuardAutoRetry.Reset();
+                uacGuardAutoRetryMode = mode;
+            }
+            if (settings.UacGuard.AutomaticAuthorizationPaused || !uacGuardAutoRetry.ShouldTry(DateTime.UtcNow)
                 || Interlocked.Exchange(ref uacGuardAutoTickRunning, 1) != 0)
             {
                 return;
@@ -280,7 +294,6 @@ namespace GuardCenter
 
             try
             {
-                string mode = UacGuardModule.NormalizeAuthorizationMode(settings.UacGuard.AuthorizationMode);
                 UacGuardActionResult result = string.Equals(mode,
                         UacGuardModule.GuardCenterLifecycleMode, StringComparison.OrdinalIgnoreCase)
                     ? await uacGuardModule.StartLifecycleGsudoSessionAsync()
@@ -289,6 +302,14 @@ namespace GuardCenter
                 bool waitingForCodex = !result.Success && string.Equals(mode,
                         UacGuardModule.CodexProcessMode, StringComparison.OrdinalIgnoreCase)
                     && result.Message.StartsWith("尚未偵測到 Codex", StringComparison.Ordinal);
+                if (result.Success || waitingForCodex)
+                {
+                    uacGuardAutoRetry.Reset();
+                }
+                else
+                {
+                    uacGuardAutoRetry.Failed(DateTime.UtcNow);
+                }
                 if (result.Success)
                 {
                     lastUacGuardAutoError = string.Empty;
@@ -310,6 +331,7 @@ namespace GuardCenter
             catch (Exception ex)
             {
                 // An exception that leaves an async void method would close Guard Center.
+                uacGuardAutoRetry.Failed(DateTime.UtcNow);
                 AppLog.WriteRepeating("UAC Guard", "automatic:" + ex.Message,
                     "Automatic authorization failed: " + ex);
             }
