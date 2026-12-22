@@ -34,6 +34,7 @@ namespace GuardCenter
         private readonly LinkGuardModule linkGuardModule;
         private readonly DisplayGuardModule displayModule;
         private readonly VsrGuardModule vsrGuardModule;
+        private readonly GpuGuardModule gpuGuardModule;
         private readonly PowerGuardModule powerGuardModule;
         private readonly UacGuardModule uacGuardModule;
         private readonly AppActionIpcServer appActionIpcServer;
@@ -54,6 +55,7 @@ namespace GuardCenter
         private Timer uacGuardAutoTimer;
         private int uacGuardAutoTickRunning;
         private string lastUacGuardAutoError = string.Empty;
+        private Action trayBalloonAction;
         private bool exiting;
         private bool disposed;
 
@@ -99,6 +101,7 @@ namespace GuardCenter
             linkGuardModule = new LinkGuardModule(settings.LinkGuard);
             displayModule = new DisplayGuardModule(settings.DisplayGuard, SaveSettings);
             vsrGuardModule = new VsrGuardModule();
+            gpuGuardModule = new GpuGuardModule(settings.GpuGuard);
             powerGuardModule = new PowerGuardModule(settings.PowerGuard);
             powerModeSchemes = new WindowsPowerModeSchemes(settings.PowerGuard.Modes, SaveSettings);
             powerModeIpcServer = new PowerModeIpcServer(HandlePowerModeIpc);
@@ -176,6 +179,14 @@ namespace GuardCenter
                 }
             };
             powerGuardModule.StateChanged += PowerGuardModule_StateChanged;
+            gpuGuardModule.StatusChanged += delegate
+            {
+                if (mainWindow != null)
+                {
+                    mainWindow.RefreshGpuGuardUi();
+                }
+            };
+            gpuGuardModule.NotificationRequested += GpuGuardModule_NotificationRequested;
 
             applicationIcon = ApplicationIconService.LoadDrawingIcon(settings.Appearance.CustomIconPath);
             trayIcon = new Forms.NotifyIcon
@@ -186,6 +197,13 @@ namespace GuardCenter
                 ContextMenuStrip = BuildTrayMenu()
             };
             trayIcon.DoubleClick += delegate { ShowMainWindow(); };
+            trayIcon.BalloonTipClicked += delegate
+            {
+                if (trayBalloonAction != null)
+                {
+                    trayBalloonAction();
+                }
+            };
             UpdatePowerGuardTrayMenu();
             UpdateScreenCrosshairTrayMenu();
 
@@ -211,6 +229,7 @@ namespace GuardCenter
             linkGuardModule.Start();
             deviceGuardModule.Start();
             displayModule.Start();
+            gpuGuardModule.StartAsync();
             appActionIpcServer = new AppActionIpcServer(HandleAppActionRequest);
             appActionIpcServer.Start();
             powerModeIpcServer.Start();
@@ -266,14 +285,20 @@ namespace GuardCenter
                 {
                     lastUacGuardAutoError = result.Message;
                     AppLog.Write("UAC Guard", result.Message);
-                    trayIcon.ShowBalloonTip(6000, "UAC Guard 自動授權失敗", result.Message,
-                        Forms.ToolTipIcon.Warning);
+                    ShowTrayBalloon(6000, "UAC Guard 自動授權失敗", result.Message,
+                        Forms.ToolTipIcon.Warning, null);
                 }
 
                 if (mainWindow != null)
                 {
                     _ = Application.Current.Dispatcher.BeginInvoke(new Action(mainWindow.RefreshStatus));
                 }
+            }
+            catch (Exception ex)
+            {
+                // An exception that leaves an async void method would close Guard Center.
+                AppLog.WriteRepeating("UAC Guard", "automatic:" + ex.Message,
+                    "Automatic authorization failed: " + ex);
             }
             finally
             {
@@ -945,6 +970,7 @@ namespace GuardCenter
         {
             try
             {
+                AppPaths.EnsureRoot();
                 if (!File.Exists(AppPaths.LogPath))
                 {
                     File.WriteAllText(AppPaths.LogPath, string.Empty, Encoding.UTF8);
@@ -968,7 +994,7 @@ namespace GuardCenter
         {
             try
             {
-                File.WriteAllText(AppPaths.LogPath, string.Empty, Encoding.UTF8);
+                AppLog.Clear();
                 if (mainWindow != null)
                 {
                     mainWindow.RefreshStatus();
@@ -998,7 +1024,7 @@ namespace GuardCenter
             {
                 mainWindow = new MainWindow(this, settings, audioModule, audioMixerModule, deviceGuardModule,
                     keyboardModule, gameHelperModule, appGuardModule, linkGuardModule, displayModule,
-                    vsrGuardModule, powerGuardModule);
+                    vsrGuardModule, gpuGuardModule, powerGuardModule);
                 mainWindow.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
                 {
                     if (!exiting)
@@ -1081,6 +1107,7 @@ namespace GuardCenter
             linkGuardModule.Dispose();
             deviceGuardModule.Dispose();
             displayModule.Dispose();
+            gpuGuardModule.Dispose();
             if (trayIcon.ContextMenuStrip != null)
             {
                 trayIcon.ContextMenuStrip.Dispose();
@@ -1371,10 +1398,45 @@ namespace GuardCenter
                 return;
             }
 
-            trayIcon.BalloonTipTitle = "Power Guard";
-            trayIcon.BalloonTipText = error;
-            trayIcon.BalloonTipIcon = Forms.ToolTipIcon.Error;
-            trayIcon.ShowBalloonTip(5000);
+            ShowTrayBalloon(5000, "Power Guard", error, Forms.ToolTipIcon.Error, null);
+        }
+
+        private void ShowTrayBalloon(int timeoutMilliseconds, string title, string message,
+            Forms.ToolTipIcon icon, Action clicked)
+        {
+            trayBalloonAction = clicked;
+            trayIcon.ShowBalloonTip(timeoutMilliseconds, title, message, icon);
+        }
+
+        private void GpuGuardModule_NotificationRequested(object sender, GpuGuardNotificationEventArgs e)
+        {
+            Application.Current.Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (!disposed)
+                {
+                    ShowTrayBalloon(8000, e.Title, e.Message, Forms.ToolTipIcon.Warning, delegate
+                    {
+                        ShowMainWindow();
+                        if (mainWindow != null)
+                        {
+                            mainWindow.ShowGpuGuard();
+                        }
+                    });
+                }
+            }));
+        }
+
+        public void ApplyGpuGuardSettings()
+        {
+            SaveSettings();
+            gpuGuardModule.ApplySettings();
+        }
+
+        public void NotifyRestartedAfterCrash()
+        {
+            AppLog.Write("Crash Guard", "Guard Center restarted automatically after a crash.");
+            ShowTrayBalloon(8000, "Guard Center 已自動重新啟動",
+                "剛才發生未預期的錯誤，詳情在記錄檔。點這裡開啟記錄。", Forms.ToolTipIcon.Warning, OpenLog);
         }
 
         internal static string FormatPowerGuardRemaining(TimeSpan remaining)
@@ -1449,6 +1511,8 @@ namespace GuardCenter
             {
             }
 
+            [System.ComponentModel.DesignerSerializationVisibility(
+                System.ComponentModel.DesignerSerializationVisibility.Hidden)]
             internal int StableHeight
             {
                 get { return stableHeight; }
@@ -1504,6 +1568,7 @@ namespace GuardCenter
         private readonly LinkGuardModule linkGuardModule;
         private readonly DisplayGuardModule displayModule;
         private readonly VsrGuardModule vsrGuardModule;
+        private readonly GpuGuardModule gpuGuardModule;
         private readonly PowerGuardModule powerGuardModule;
         private readonly UacGuardModule uacGuardModule;
         private readonly List<DependentCard> audioDependentCards = new List<DependentCard>();
@@ -1600,6 +1665,7 @@ namespace GuardCenter
             LinkGuardModule linkGuardModule,
             DisplayGuardModule displayModule,
             VsrGuardModule vsrGuardModule,
+            GpuGuardModule gpuGuardModule,
             PowerGuardModule powerGuardModule)
         {
             this.controller = controller;
@@ -1613,6 +1679,7 @@ namespace GuardCenter
             this.linkGuardModule = linkGuardModule;
             this.displayModule = displayModule;
             this.vsrGuardModule = vsrGuardModule;
+            this.gpuGuardModule = gpuGuardModule;
             this.powerGuardModule = powerGuardModule;
             uacGuardModule = new UacGuardModule();
             audioMixerListState = new ProgressiveListState<AudioAppVolume>(settings.AudioMixer.AppsList,
@@ -1870,6 +1937,7 @@ namespace GuardCenter
             }
 
             PollAudioGuardSnapshot();
+            PollGpuGuardSnapshot();
         }
 
         private bool IsMainWindowForeground()
@@ -1948,6 +2016,7 @@ namespace GuardCenter
             RegisterModuleNavigationButton(ModuleNavigationOrder.LinkGuard, LinkGuardNavButton);
             RegisterModuleNavigationButton(ModuleNavigationOrder.DisplayGuard, DisplayGuardNavButton);
             RegisterModuleNavigationButton(ModuleNavigationOrder.VsrGuard, VsrGuardNavButton);
+            RegisterModuleNavigationButton(ModuleNavigationOrder.GpuGuard, GpuGuardNavButton);
             RegisterModuleNavigationButton(ModuleNavigationOrder.PowerGuard, PowerGuardNavButton);
             RegisterModuleNavigationButton(ModuleNavigationOrder.UacGuard, UacGuardNavButton);
 
@@ -2476,6 +2545,10 @@ namespace GuardCenter
             {
                 RenderVsrGuardPage();
             }
+            else if (index == GpuGuardModuleIndex)
+            {
+                RenderGpuGuardPage();
+            }
 
             ContentScrollViewer.ScrollToTop();
             RefreshStatus();
@@ -2521,6 +2594,8 @@ namespace GuardCenter
                 selectedModuleIndex == 5);
             SetNavSelected(VsrGuardNavButton, VsrGuardNavIcon, VsrGuardNavIconTile,
                 selectedModuleIndex == 9);
+            SetNavSelected(GpuGuardNavButton, GpuGuardNavIcon, GpuGuardNavIconTile,
+                selectedModuleIndex == GpuGuardModuleIndex);
             SetNavSelected(PowerGuardNavButton, PowerGuardNavIcon, PowerGuardNavIconTile,
                 selectedModuleIndex == 6);
             SetNavSelected(UacGuardNavButton, UacGuardNavIcon, UacGuardNavIconTile,
@@ -2570,6 +2645,10 @@ namespace GuardCenter
                 return vsrGuardSnapshot == null
                     ? "VSR Guard status has not been checked yet."
                     : vsrGuardSnapshot.StatusText;
+            }
+            if (selectedModuleIndex == GpuGuardModuleIndex)
+            {
+                return gpuGuardModule.StatusText;
             }
 
             return audioMixerModule.StatusText + " | " + audioModule.StatusText;
@@ -10339,6 +10418,10 @@ namespace GuardCenter
             else if (selectedModuleIndex == 9)
             {
                 RenderVsrGuardPage();
+            }
+            else if (selectedModuleIndex == GpuGuardModuleIndex)
+            {
+                RenderGpuGuardPage();
             }
             else
             {

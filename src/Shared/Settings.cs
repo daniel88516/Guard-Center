@@ -24,6 +24,7 @@ namespace GuardCenter
         public DisplayGuardSettings DisplayGuard = new DisplayGuardSettings();
         public PowerGuardSettings PowerGuard = new PowerGuardSettings();
         public UacGuardSettings UacGuard = new UacGuardSettings();
+        public GpuGuardSettings GpuGuard = new GpuGuardSettings();
         public AppearanceSettings Appearance = new AppearanceSettings();
         public UiLayoutSettings Layout = new UiLayoutSettings();
     }
@@ -82,10 +83,12 @@ namespace GuardCenter
         public const string LinkGuard = "link-guard";
         public const string DisplayGuard = "display-guard";
         public const string VsrGuard = "vsr-guard";
+        public const string GpuGuard = "gpu-guard";
         public const string PowerGuard = "power-guard";
         public const string UacGuard = "uac-guard";
         public const string Default = Audio + "," + Device + "," + Keyboard + "," + GameHelper + ","
-            + AppGuard + "," + LinkGuard + "," + DisplayGuard + "," + VsrGuard + "," + PowerGuard + "," + UacGuard;
+            + AppGuard + "," + LinkGuard + "," + DisplayGuard + "," + VsrGuard + "," + GpuGuard + ","
+            + PowerGuard + "," + UacGuard;
 
         private static readonly string[] knownIds =
         {
@@ -97,6 +100,7 @@ namespace GuardCenter
             LinkGuard,
             DisplayGuard,
             VsrGuard,
+            GpuGuard,
             PowerGuard,
             UacGuard
         };
@@ -118,7 +122,8 @@ namespace GuardCenter
             for (int i = 0; i < knownIds.Length; i++)
             {
                 if (string.Equals(knownIds[i], LinkGuard, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(knownIds[i], VsrGuard, StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(knownIds[i], VsrGuard, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(knownIds[i], GpuGuard, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -142,6 +147,14 @@ namespace GuardCenter
                     return string.Equals(id, DisplayGuard, StringComparison.OrdinalIgnoreCase);
                 });
                 result.Insert(displayGuardIndex < 0 ? result.Count : displayGuardIndex + 1, VsrGuard);
+            }
+            if (seen.Add(GpuGuard))
+            {
+                int vsrGuardIndex = result.FindIndex(delegate(string id)
+                {
+                    return string.Equals(id, VsrGuard, StringComparison.OrdinalIgnoreCase);
+                });
+                result.Insert(vsrGuardIndex < 0 ? result.Count : vsrGuardIndex + 1, GpuGuard);
             }
             return result;
         }
@@ -387,6 +400,15 @@ namespace GuardCenter
             LoadPowerModeProfile(values, "PowerModes.Performance", modes.Performance);
             settings.UacGuard.AuthorizationMode = UacGuardModule.NormalizeAuthorizationMode(
                 GetString(values, "UacGuard.AuthorizationMode", settings.UacGuard.AuthorizationMode));
+            GpuGuardSettings gpu = settings.GpuGuard;
+            gpu.Enabled = GetBool(values, "GpuGuard.Enabled", gpu.Enabled);
+            gpu.NotifyDriverEvents = GetBool(values, "GpuGuard.NotifyDriverEvents", gpu.NotifyDriverEvents);
+            gpu.WarnHighCommit = GetBool(values, "GpuGuard.WarnHighCommit", gpu.WarnHighCommit);
+            gpu.CommitWarningPercent = GetInt(values, "GpuGuard.CommitWarningPercent",
+                gpu.CommitWarningPercent, 50, 99);
+            gpu.WarnHighVram = GetBool(values, "GpuGuard.WarnHighVram", gpu.WarnHighVram);
+            gpu.VramWarningPercent = GetInt(values, "GpuGuard.VramWarningPercent",
+                gpu.VramWarningPercent, 50, 99);
             settings.Appearance.CustomIconPath = GetString(values, "Appearance.CustomIconPath",
                 settings.Appearance.CustomIconPath);
             settings.Layout.SidebarWidth = GetInt(values, "Layout.SidebarWidth", settings.Layout.SidebarWidth, 240, 620);
@@ -471,6 +493,12 @@ namespace GuardCenter
             SavePowerModeProfile(lines, "PowerModes.Performance", modes.Performance);
             lines.Add("UacGuard.AuthorizationMode="
                 + UacGuardModule.NormalizeAuthorizationMode(settings.UacGuard.AuthorizationMode));
+            lines.Add("GpuGuard.Enabled=" + settings.GpuGuard.Enabled);
+            lines.Add("GpuGuard.NotifyDriverEvents=" + settings.GpuGuard.NotifyDriverEvents);
+            lines.Add("GpuGuard.WarnHighCommit=" + settings.GpuGuard.WarnHighCommit);
+            lines.Add("GpuGuard.CommitWarningPercent=" + settings.GpuGuard.CommitWarningPercent);
+            lines.Add("GpuGuard.WarnHighVram=" + settings.GpuGuard.WarnHighVram);
+            lines.Add("GpuGuard.VramWarningPercent=" + settings.GpuGuard.VramWarningPercent);
             lines.Add("Appearance.CustomIconPath=" + settings.Appearance.CustomIconPath);
             lines.Add("Layout.SidebarWidth=" + settings.Layout.SidebarWidth);
             lines.Add("Layout.ContentWidth=" + settings.Layout.ContentWidth);
@@ -575,7 +603,7 @@ namespace GuardCenter
             ? Path.Combine(Root, "Shared")
             : Path.Combine(Environment.GetEnvironmentVariable("GUARD_CENTER_PORTABLE_DATA_ROOT"), "Shared");
         public static readonly string SettingsPath = Path.Combine(SharedRoot, "settings.ini");
-        public static readonly string LogPath = Path.Combine(Root, "Guard Center.log");
+        public static readonly string LogPath = Path.Combine(SharedRoot, "Guard Center.log");
         public static readonly string InstalledExePath = string.IsNullOrWhiteSpace(
                 Environment.GetEnvironmentVariable("GUARD_CENTER_PORTABLE_LAUNCHER"))
             ? Path.Combine(Root, "Guard Center.exe")

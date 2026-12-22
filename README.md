@@ -12,7 +12,7 @@ On first launch, it automatically extracts the bundled components it needs to `%
 ### Build the exe from source
 
 1. Download this repository as a ZIP and extract it completely, or clone it with Git.
-2. If the SDK is not installed, install the **Windows x64 version of the .NET 8 SDK** from the [official Microsoft download page](https://dotnet.microsoft.com/en-us/download/dotnet/8.0).
+2. If the SDK is not installed, install the **Windows x64 version of the .NET 10 SDK** from the [official Microsoft download page](https://dotnet.microsoft.com/en-us/download/dotnet/10.0).
 3. Double-click [`build.bat`](build.bat) in the project root and wait for the build to finish. You can also run it in PowerShell:
 
    ```powershell
@@ -29,7 +29,7 @@ Build messages are in English. When the build ends, the window stays open until 
 
 | Message or situation | What to do |
 | --- | --- |
-| `dotnet` cannot be found, or the .NET SDK is reported as missing | Install the .NET 8 SDK from the official link above, then reopen `build.bat`. |
+| `dotnet` cannot be found, or the .NET SDK is reported as missing | Install the .NET 10 SDK from the official link above, then reopen `build.bat`. |
 | Package downloads fail or NuGet cannot be reached | Check your internet connection and NuGet sources, then run `build.bat` again. Dependencies will be downloaded automatically. |
 | UAC Guard or another feature prompts for additional components | Follow that module's setup or installation prompt to add the required components, and approve Windows UAC when needed. Hardware features also require compatible devices and drivers. |
 
@@ -55,8 +55,9 @@ It currently includes:
 - Power Guard
 - UAC Guard
 - VSR Guard
+- GPU Guard
 
-Guard Center is built with **C# / .NET 8 / WPF**.
+Guard Center is built with **C# / .NET 10 / WPF**.
 
 ---
 
@@ -714,6 +715,21 @@ There you can manage NVIDIA's native settings, including:
 
 ---
 
+# GPU Guard
+
+GPU Guard records NVIDIA display driver resets and errors, and warns before memory runs out.
+
+- **Driver events**: reads the Windows System log for the last 60 days and groups events that belong to the same incident. A driver reset (TDR) is marked separately from other driver errors.
+- **Details of a new incident**: the foreground app, recently used apps, VRAM, temperature, power, virtual memory use, and the programs using the most VRAM. These are saved in `Shared\gpu-incidents.json`. Incidents from before GPU Guard was running have only the event text.
+- **Notifications**: one notification per incident, and another only if an error turns into a reset.
+- **Virtual memory warning**: warns when committed memory stays at 95% of the limit. On by default.
+- **VRAM warning**: warns when VRAM stays at 95%. Off by default, because games and training often fill VRAM on purpose.
+
+GPU Guard only records and warns. It does not change driver settings or repair the driver.
+VRAM use per program comes from the Windows `Local Usage` counter, because the per-program `Dedicated Usage` counter can [report incorrect values](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/gpu-process-memory-counters-report-wrong-value).
+
+---
+
 # UAC Guard
 
 UAC Guard has the highest level of privilege among Guard Center's features and should be understood before use.
@@ -923,6 +939,15 @@ You do not need to configure them again after closing and restarting normally.
 
 ---
 
+## Log and crash recovery
+
+The log is `Shared\Guard Center.log`, next to `settings.ini`, and is kept when the exe is updated. At 2 MB it becomes `Guard Center.previous.log`, and repeated messages are counted instead of written every time.
+
+A display driver reset can make Windows report that desktop composition is unavailable. Guard Center keeps running when this happens.
+After any other unhandled .NET exception, it writes the details to the log and restarts itself in the tray, at most 3 times in 10 minutes. Crashes inside native code are not covered.
+
+---
+
 # System requirements
 
 ## Operating system
@@ -941,12 +966,12 @@ Some features depend on modern Windows APIs, so Windows 11 is the primary target
 Project target framework:
 
 ```text
-net8.0-windows
+net10.0-windows
 ```
 
 Technologies used:
 
-- .NET 8
+- .NET 10
 - WPF
 - Windows Forms interoperability
 - System.Management
@@ -958,7 +983,7 @@ Technologies used:
 
 The GitHub repository currently has no official Releases, so you can build directly from source.
 
-First install the **.NET 8 SDK**.
+First install the **.NET 10 SDK**.
 
 Then clone:
 
@@ -988,12 +1013,12 @@ dotnet run --project "src/Guard Center.csproj"
 Or run this directly:
 
 ```text
-src\bin\Debug\net8.0-windows\Guard Center.exe
+src\bin\Debug\net10.0-windows\Guard Center.exe
 ```
 
 # Build a distributable version
 
-On a Windows x64 computer with the .NET 8 SDK installed, run this from the project root:
+On a Windows x64 computer with the .NET 10 SDK installed, run this from the project root:
 
 ```powershell
 .\build.bat
@@ -1001,11 +1026,11 @@ On a Windows x64 computer with the .NET 8 SDK installed, run this from the proje
 
 The script publishes the main program and UAC Guard Host, then packages them as `dist\Guard Center.exe`.
 **The final `dist` directory contains only this file**. You can distribute the exe by itself without the source code or `bin` directory.
-Build messages are in English; the window stays open after success or failure until you press any key.
+Build messages are in English; the window stays open after success or failure until you press any key. Use `.\build.bat --no-pause` in scripts.
 
-On first launch on Windows x64, the single-file launcher automatically extracts the bundled program files and .NET 8 runtime to `%LOCALAPPDATA%\Guard Center\Portable`, then starts the main program.
+On first launch on Windows x64, the single-file launcher automatically extracts the bundled program files and .NET 10 runtime to `%LOCALAPPDATA%\Guard Center\Portable`, then starts the main program.
 Users therefore do not need to install the .NET Desktop Runtime, open an IDE, or compile the program themselves.
-Normal settings are stored in `%LOCALAPPDATA%\Guard Center\Portable\State\Shared\settings.ini` and remain available if the exe is updated or moved. Extracted files from different versions may currently remain in that folder.
+Normal settings are stored in `%LOCALAPPDATA%\Guard Center\Portable\State\Shared\settings.ini` and remain available if the exe is updated or moved. After a normal launch, only the current version and the one before it are kept there; older extracted versions are removed unless they are in use.
 
 Special features such as UAC Guard may still require suitable hardware, drivers, additional components, and user authorization.
 There is currently no public GitHub Release or installer.

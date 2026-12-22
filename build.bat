@@ -4,7 +4,9 @@ set "DOTNET_CLI_UI_LANGUAGE=en-US"
 set "VSLANG=1033"
 set "ROOT=%~dp0"
 set "DOTNET=dotnet"
-if exist "%ROOT%.dotnet\dotnet.exe" set "DOTNET=%ROOT%.dotnet\dotnet.exe"
+if exist "%ROOT%.dotnet\sdk\10.*" set "DOTNET=%ROOT%.dotnet\dotnet.exe"
+set "NO_PAUSE="
+if /I "%~1"=="--no-pause" set "NO_PAUSE=1"
 set "PACKAGE_ROOT=%ROOT%obj\portable-package"
 set "APP_STAGE=%PACKAGE_ROOT%\app-%RANDOM%%RANDOM%"
 set "LAUNCH_STAGE=%PACKAGE_ROOT%\launcher-%RANDOM%%RANDOM%"
@@ -61,12 +63,14 @@ echo Done. The dist folder contains one executable:
 echo "%DIST%\Guard Center.exe"
 echo The same executable is also available at "%ROOT%Guard Center.exe".
 echo On first launch, it extracts its runtime to LocalAppData automatically.
+if defined NO_PAUSE exit /b 0
 echo Press any key to close this window.
 pause >nul
 exit /b 0
 
 :fail
 echo Build failed. Do not distribute the dist folder.
+if defined NO_PAUSE exit /b 1
 echo Press any key to close this window.
 pause >nul
 exit /b 1

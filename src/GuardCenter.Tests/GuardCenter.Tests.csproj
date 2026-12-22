@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>GuardCenter.Tests</AssemblyName>
@@ -9,10 +9,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Guard Center.csproj" />
+    <Compile Include="..\Tools\PortableLauncher\PackageCleanup.cs" Link="PackageCleanup.cs" />
   </ItemGroup>
   <Target Name="CopyUacGuardHostCoreForLiveTests" AfterTargets="Build">
     <ItemGroup>
-      <LiveTestHostFiles Include="$(MSBuildProjectDirectory)\..\bin\$(Configuration)\net8.0-windows\GuardCenter.UacGuardHost.*" />
+      <LiveTestHostFiles Include="$(MSBuildProjectDirectory)\..\bin\$(Configuration)\$(TargetFramework)\GuardCenter.UacGuardHost.*" />
     </ItemGroup>
     <Copy SourceFiles="@(LiveTestHostFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(OutDir)Guard Center.dll"

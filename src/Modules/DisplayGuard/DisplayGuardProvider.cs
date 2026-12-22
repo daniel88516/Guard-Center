@@ -475,7 +475,8 @@ namespace GuardCenter
                 device.LastError = error;
                 if (writeDiagnosticLog)
                 {
-                    AppLog.Write("Display Guard", name + " brightness unsupported: " + error);
+                    AppLog.WriteRepeating("Display Guard", "brightness:" + name,
+                        name + " brightness unsupported: " + error);
                 }
             }
 
@@ -492,7 +493,8 @@ namespace GuardCenter
                 device.LastError = error;
                 if (writeDiagnosticLog)
                 {
-                    AppLog.Write("Display Guard", name + " contrast unsupported: " + error);
+                    AppLog.WriteRepeating("Display Guard", "contrast:" + name,
+                        name + " contrast unsupported: " + error);
                 }
             }
 
@@ -638,12 +640,24 @@ namespace GuardCenter
                 Trace.TraceWarning("WMI display brightness enumeration failed: " + ex);
                 if (writeDiagnosticLog)
                 {
-                    AppLog.Write("Display Guard", "WMI brightness enumeration failed: " + ex);
+                    LogWmiFailure("brightness", ex);
                 }
                 return result;
             }
 
             return result;
+        }
+
+        private static void LogWmiFailure(string operation, Exception exception)
+        {
+            var management = exception as ManagementException;
+            bool unsupported = management != null
+                && management.ErrorCode == ManagementStatus.NotSupported;
+            // Desktop monitors have no WMI brightness interface, so this is a normal state.
+            AppLog.WriteRepeating("Display Guard", "wmi:" + operation,
+                unsupported
+                    ? "WMI " + operation + " is not supported by the connected displays."
+                    : "WMI " + operation + " enumeration failed: " + exception);
         }
 
         private static Dictionary<string, WmiMonitorIdentity> ReadIdentities(bool writeDiagnosticLog)
@@ -690,7 +704,7 @@ namespace GuardCenter
                 Trace.TraceWarning("WMI monitor identity enumeration failed: " + ex);
                 if (writeDiagnosticLog)
                 {
-                    AppLog.Write("Display Guard", "WMI identity enumeration failed: " + ex);
+                    LogWmiFailure("identity", ex);
                 }
             }
 

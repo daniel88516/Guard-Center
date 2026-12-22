@@ -130,6 +130,8 @@ namespace GuardCenter
                 Cursor = Forms.Cursors.Hand;
             }
 
+            [System.ComponentModel.DesignerSerializationVisibility(
+                System.ComponentModel.DesignerSerializationVisibility.Hidden)]
             public int Value
             {
                 get { return value; }

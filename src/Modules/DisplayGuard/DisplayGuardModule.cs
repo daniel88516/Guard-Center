@@ -340,8 +340,9 @@ namespace GuardCenter
             RaiseDisplaysChanged();
             if (!silent)
             {
-                AppLog.Write("Display Guard", "Refresh accepted monitors=" + monitorCount
-                    + " controllable=" + controllableCount + " version=" + version);
+                string counts = "Refresh accepted monitors=" + monitorCount
+                    + " controllable=" + controllableCount;
+                AppLog.WriteRepeating("Display Guard", counts, counts + " version=" + version);
                 SetStatus(monitorCount == 0
                     ? "No displays detected."
                     : "Detected " + monitorCount + " display" + Plural(monitorCount) + ", "

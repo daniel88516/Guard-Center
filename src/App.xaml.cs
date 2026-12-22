@@ -64,6 +64,7 @@ namespace GuardCenter
                 return;
             }
 
+            bool restartedAfterCrash = CrashGuard.WaitForCrashedInstance(e.Args);
             activationEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationEventName);
 
             bool createdNew;
@@ -83,8 +84,13 @@ namespace GuardCenter
                 return;
             }
 
+            CrashGuard.Install(Dispatcher);
             bool startMinimized = HasArg(e.Args, "--minimized") || HasArg(e.Args, "/minimized");
             controller = new GuardCenterController(startMinimized, appActionRequest);
+            if (restartedAfterCrash)
+            {
+                controller.NotifyRestartedAfterCrash();
+            }
             activationWaitHandle = ThreadPool.RegisterWaitForSingleObject(
                 activationEvent,
                 OnActivationRequested,

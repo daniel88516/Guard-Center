@@ -52,8 +52,8 @@ namespace GuardCenter
 
     internal sealed class AudioZeroModule : IDisposable
     {
+        private const string LogArea = "Audio Guard";
         private readonly object zeroLock = new object();
-        private readonly object logLock = new object();
         private readonly System.Windows.Forms.Timer topologyTimer;
         private readonly NotificationClient notificationClient;
         private Guid eventContext = new Guid("6B612612-0E8A-45F7-B55F-AFB39F9328DD");
@@ -163,13 +163,17 @@ namespace GuardCenter
                 return;
             }
 
-            Log("CoreAudio event: " + reason);
             if (action == AudioZeroEventAction.CheckTopology)
             {
+                // Drivers can raise thousands of property changes per day.
+                AppLog.WriteRepeating(LogArea,
+                    deviceEvent == AudioZeroDeviceEvent.PropertyChanged ? "property-changed" : reason,
+                    "CoreAudio event: " + reason);
                 QueueTopologyCheck(reason, false);
                 return;
             }
 
+            Log("CoreAudio event: " + reason);
             ScheduleZero(reason);
         }
 
@@ -273,7 +277,8 @@ namespace GuardCenter
             }
             catch (Exception ex)
             {
-                Log("Topology poll failed: " + ex.Message);
+                AppLog.WriteRepeating(LogArea, "topology-poll:" + ex.Message,
+                    "Topology poll failed: " + ex.Message);
             }
         }
 
@@ -315,8 +320,6 @@ namespace GuardCenter
         {
             lock (zeroLock)
             {
-                Log("Zero begin: " + reason);
-
                 int affected = 0;
                 int failed = 0;
 
@@ -387,15 +390,15 @@ namespace GuardCenter
                     }
 
                     zeroCount++;
-                    SetStatus(string.Format("{0:yyyy-MM-dd HH:mm:ss.fff} | {1} | zeroed {2} devices, {3} failed",
-                        DateTime.Now, reason, affected, failed));
-                    Log(lastStatus);
+                    string outcome = reason + " | zeroed " + affected + " devices, " + failed + " failed";
+                    SetStatus(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " | " + outcome);
+                    Log(outcome);
                 }
                 catch (Exception ex)
                 {
-                    SetStatus(string.Format("{0:yyyy-MM-dd HH:mm:ss.fff} | {1} | failed: {2}",
-                        DateTime.Now, reason, ex.Message));
-                    Log(lastStatus);
+                    string outcome = reason + " | failed: " + ex.Message;
+                    SetStatus(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " | " + outcome);
+                    Log(outcome);
                 }
                 finally
                 {
@@ -508,22 +511,9 @@ namespace GuardCenter
             }
         }
 
-        private void Log(string message)
+        private static void Log(string message)
         {
-            try
-            {
-                AppPaths.EnsureRoot();
-                lock (logLock)
-                {
-                    File.AppendAllText(AppPaths.LogPath,
-                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + message + Environment.NewLine,
-                        Encoding.UTF8);
-                }
-            }
-            catch
-            {
-                // Logging must never interfere with audio protection.
-            }
+            AppLog.Write(LogArea, message);
         }
 
         private static int[] ParseRetryDelays(string csv)

@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 
 namespace GuardCenter.Tests
 {
-    internal static class Program
+    internal static partial class Program
     {
         private static int failures;
 
@@ -139,6 +139,29 @@ namespace GuardCenter.Tests
                     UacGuardOneClickSetupUsesPinnedGsudoPackage);
                 return failures == 0 ? 0 : 1;
             }
+            if (args.Length > 0 && string.Equals(args[0], "stability-gpu-guard-test", StringComparison.OrdinalIgnoreCase))
+            {
+                RunStabilityAndGpuGuardTests();
+                return failures == 0 ? 0 : 1;
+            }
+            int crashedProcessId;
+            if ((args.Length > 0 && args[0] == "crash-guard-crash-child")
+                || CrashGuard.TryGetCrashedProcessId(args, out crashedProcessId))
+            {
+                return RunCrashGuardCrashChild(args);
+            }
+            if (args.Length > 0 && string.Equals(args[0], "crash-guard-restart-live-test", StringComparison.OrdinalIgnoreCase))
+            {
+                return RunCrashGuardRestartLiveTest();
+            }
+            if (args.Length == 2 && string.Equals(args[0], "gpu-guard-page-snapshot", StringComparison.OrdinalIgnoreCase))
+            {
+                return RunGpuGuardPageSnapshot(args[1]);
+            }
+            if (args.Length > 0 && string.Equals(args[0], "gpu-guard-live-test", StringComparison.OrdinalIgnoreCase))
+            {
+                return RunGpuGuardLiveTest();
+            }
             if (args.Length > 0 && string.Equals(args[0], "link-guard-test", StringComparison.OrdinalIgnoreCase))
             {
                 Run("link guard rules round trip every independent option", LinkGuardRulesRoundTrip);
@@ -257,6 +280,7 @@ namespace GuardCenter.Tests
                 if (failures == 0) Console.WriteLine("All power mode tests passed.");
                 return failures == 0 ? 0 : 1;
             }
+            RunStabilityAndGpuGuardTests();
             Run("application paths follow the current runtime directory", ApplicationPathsFollowRuntimeDirectory);
             Run("startup shortcut validation rejects stale portable paths",
                 StartupShortcutValidationRejectsStalePortablePaths);
@@ -3607,7 +3631,7 @@ namespace GuardCenter.Tests
                     "Microsoft width setting backup persists");
                 AssertTrue(loaded.Keyboard.ShiftSpaceAsusBackupCaptured,
                     "ASUS width backup marker persists");
-                AssertEqual("power-guard,display-guard,vsr-guard,app-guard,link-guard,game-helper,keyboard,device,audio,uac-guard",
+                AssertEqual("power-guard,display-guard,vsr-guard,gpu-guard,app-guard,link-guard,game-helper,keyboard,device,audio,uac-guard",
                     loaded.Layout.ModuleOrder,
                     "module navigation order persists and inserts new guards beside their related modules");
                 AssertEqual(settings.Appearance.CustomIconPath, loaded.Appearance.CustomIconPath,
@@ -3650,7 +3674,7 @@ namespace GuardCenter.Tests
 
         private static void ModuleNavigationOrderNormalizes()
         {
-            const string expected = "power-guard,audio,device,keyboard,game-helper,app-guard,link-guard,display-guard,vsr-guard,uac-guard";
+            const string expected = "power-guard,audio,device,keyboard,game-helper,app-guard,link-guard,display-guard,vsr-guard,gpu-guard,uac-guard";
             string normalized = ModuleNavigationOrder.Normalize(
                 " power-guard,unknown,AUDIO,power-guard,audio ");
             AssertEqual(expected, normalized,

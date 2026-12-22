@@ -12,7 +12,7 @@
 ### 從原始碼產生 exe
 
 1. 下載此 Repository 的 ZIP 並完整解壓縮，或使用 Git clone。
-2. 如果電腦尚未安裝 SDK，從 [Microsoft 官方下載頁](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) 安裝 **.NET 8 SDK 的 Windows x64 版本**。
+2. 如果電腦尚未安裝 SDK，從 [Microsoft 官方下載頁](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) 安裝 **.NET 10 SDK 的 Windows x64 版本**。
 3. 雙擊專案根目錄的 [`build.bat`](build.bat)，等待建置完成；也可以在 PowerShell 執行：
 
    ```powershell
@@ -29,7 +29,7 @@
 
 | 提示或情況 | 處理方式 |
 | --- | --- |
-| 找不到 `dotnet`，或顯示未安裝 .NET SDK | 安裝上方官方連結中的 .NET 8 SDK，完成後重新開啟 `build.bat`。 |
+| 找不到 `dotnet`，或顯示未安裝 .NET SDK | 安裝上方官方連結中的 .NET 10 SDK，完成後重新開啟 `build.bat`。 |
 | 套件下載失敗或無法連線至 NuGet | 確認網路連線與 NuGet 來源可用，再執行 `build.bat`；相依套件會自動重新取得。 |
 | 使用 UAC Guard 等功能時提示需要額外元件 | 依該模組的設定／安裝提示補齊必要元件，並在需要時完成 Windows UAC 授權。硬體功能亦需相容的裝置與驅動。 |
 
@@ -55,8 +55,9 @@ Guard Center 是一套專為 Windows 設計的桌面系統工具，將日常使�
 - Power Guard
 - UAC Guard
 - VSR Guard
+- GPU Guard
 
-Guard Center 採用 **C# / .NET 8 / WPF** 開發。
+Guard Center 採用 **C# / .NET 10 / WPF** 開發。
 
 ---
 
@@ -862,6 +863,21 @@ VSR Guard 也可以直接開啟 NVIDIA Control Panel。
 
 ---
 
+# GPU Guard
+
+GPU Guard 記錄 NVIDIA 顯示卡驅動的重置與錯誤，並在記憶體快用完時提醒。
+
+- **驅動事件**：讀取 Windows 系統事件記錄最近 60 天的內容，把同一次事故的事件合併；驅動重置（TDR）與其他驅動錯誤分開標示。
+- **新事故的現場資料**：前景程式、稍早使用的程式、VRAM、溫度、功耗、虛擬記憶體用量，以及 VRAM 用量最高的程式，存於 `Shared\gpu-incidents.json`。GPU Guard 開始執行前的事故只有事件文字。
+- **通知**：同一次事故只通知一次；如果錯誤後來變成重置，會再通知一次。
+- **虛擬記憶體警告**：認可用量持續達到上限的 95% 時提醒，預設開啟。
+- **顯示卡記憶體警告**：VRAM 持續達到 95% 時提醒。遊戲和訓練常會刻意用滿，預設關閉。
+
+GPU Guard 只負責記錄與提醒，不會修改驅動設定，也不會修復驅動。
+各程式的 VRAM 用量取自 Windows 的 `Local Usage` 計數器，因為 `Dedicated Usage` 的各程式數值[可能不正確](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/gpu-process-memory-counters-report-wrong-value)。
+
+---
+
 # UAC Guard
 
 UAC Guard 是 Guard Center 中權限最高、也最需要理解後再使用的功能。
@@ -1103,6 +1119,15 @@ Guard Center 會自動保存使用者設定，包括：
 
 ---
 
+## 記錄檔與閃退處理
+
+記錄檔是 `Shared\Guard Center.log`，和 `settings.ini` 放在一起，更新 exe 後仍會保留。滿 2 MB 時改名為 `Guard Center.previous.log`；重複的訊息只計次數，不會每次都寫入。
+
+顯示卡驅動重置時，Windows 可能回報桌面合成無法使用，Guard Center 遇到這種情況會繼續執行。
+發生其他未處理的 .NET 例外時，會先把詳情寫入記錄檔，再自動重新啟動並縮到系統匣，10 分鐘內最多 3 次。原生程式碼內的當機不在處理範圍內。
+
+---
+
 # 系統需求
 
 ## 作業系統
@@ -1121,12 +1146,12 @@ Guard Center 是 Windows 專用程式。
 專案 Target Framework：
 
 ```text
-net8.0-windows
+net10.0-windows
 ```
 
 使用：
 
-- .NET 8
+- .NET 10
 - WPF
 - Windows Forms interoperability
 - System.Management
@@ -1140,7 +1165,7 @@ net8.0-windows
 
 需要先安裝：
 
-**.NET 8 SDK**
+**.NET 10 SDK**
 
 然後 Clone：
 
@@ -1170,12 +1195,12 @@ dotnet run --project "src/Guard Center.csproj"
 或直接執行：
 
 ```text
-src\bin\Debug\net8.0-windows\Guard Center.exe
+src\bin\Debug\net10.0-windows\Guard Center.exe
 ```
 
 # 建置可交付版本
 
-建置者在 Windows x64 電腦安裝 .NET 8 SDK 後，於專案根目錄執行：
+建置者在 Windows x64 電腦安裝 .NET 10 SDK 後，於專案根目錄執行：
 
 ```powershell
 .\build.bat
@@ -1183,13 +1208,13 @@ src\bin\Debug\net8.0-windows\Guard Center.exe
 
 腳本會發布主程式及 UAC Guard Host，封裝成 `dist\Guard Center.exe`。
 **`dist` 最終只有這一個檔案**；交付時可以單獨複製此 exe，不必附上原始碼或 `bin` 目錄。
-建置訊息使用英文；成功或失敗時視窗會停留，按任意鍵才關閉。
+建置訊息使用英文；成功或失敗時視窗會停留，按任意鍵才關閉。在腳本中可用 `.\build.bat --no-pause`。
 
 使用者在 Windows x64 上首次啟動時，單檔啟動器會自動將內含的程式檔及
-.NET 8 執行環境展開至 `%LOCALAPPDATA%\Guard Center\Portable`，再啟動主程式。
+.NET 10 執行環境展開至 `%LOCALAPPDATA%\Guard Center\Portable`，再啟動主程式。
 因此使用者不需安裝 .NET Desktop Runtime、開啟 IDE 或自行編譯。
 一般設定存於 `%LOCALAPPDATA%\Guard Center\Portable\State\Shared\settings.ini`；
-更新或移動 exe 時仍可沿用設定。不同版本的展開檔目前可能留在該資料夾。
+更新或移動 exe 時仍可沿用設定。正常啟動後只保留目前版本與前一個版本的展開檔，更舊的會自動刪除，使用中的除外。
 
 UAC Guard 等特殊功能仍可能需要相應硬體、驅動、額外元件與使用者授權。
 目前尚未提供公開的 GitHub Release 或安裝程式。

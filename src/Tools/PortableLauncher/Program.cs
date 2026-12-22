@@ -9,6 +9,7 @@ internal static class Program
     private const string PayloadName = "GuardCenter.Payload.zip";
     private const string DataRootVariable = "GUARD_CENTER_PORTABLE_DATA_ROOT";
     private const string LauncherVariable = "GUARD_CENTER_PORTABLE_LAUNCHER";
+    private const string PackageMutexName = "Local\\GuardCenterPortablePackage";
 
     [STAThread]
     private static int Main(string[] args)
@@ -46,12 +47,46 @@ internal static class Program
                 process.WaitForExit();
                 return process.ExitCode;
             }
+            if (args.Length == 0 || args[0] == "--minimized")
+            {
+                RemoveOldVersions(executableDirectory);
+            }
             return 0;
         }
         catch (Exception error)
         {
             MessageBox(IntPtr.Zero, error.Message, "Guard Center startup failed", 0x10);
             return 1;
+        }
+    }
+
+    private static void RemoveOldVersions(string currentDirectory)
+    {
+        try
+        {
+            using var mutex = new Mutex(false, PackageMutexName);
+            try
+            {
+                if (!mutex.WaitOne(0))
+                {
+                    return;
+                }
+            }
+            catch (AbandonedMutexException)
+            {
+            }
+            try
+            {
+                PackageCleanup.RemoveOldVersions(Path.GetDirectoryName(currentDirectory)!, currentDirectory);
+            }
+            finally
+            {
+                mutex.ReleaseMutex();
+            }
+        }
+        catch (Exception)
+        {
+            // Guard Center is already running; leftover files must not show a startup error.
         }
     }
 
@@ -69,7 +104,7 @@ internal static class Program
         string destination = Path.Combine(root, fingerprint);
         string application = Path.Combine(destination, "Guard Center.exe");
 
-        using var mutex = new Mutex(false, "Local\\GuardCenterPortablePackage");
+        using var mutex = new Mutex(false, PackageMutexName);
         try
         {
             mutex.WaitOne();
