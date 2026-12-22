@@ -136,11 +136,6 @@ namespace GuardCenter
             }
         }
 
-        internal void CheckNowForTest()
-        {
-            CheckNow(false);
-        }
-
         public void Dispose()
         {
             lock (syncRoot)

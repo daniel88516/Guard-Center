@@ -1041,15 +1041,6 @@ namespace GuardCenter
             return true;
         }
 
-        private void RestoreInputMethodHotKeyBestEffort(uint hotKeyId, InputMethodHotKeyState state)
-        {
-            string ignored;
-            if (!WriteAndVerifyInputMethodHotKey(hotKeyId, state, out ignored))
-            {
-                AppLog.Write("Keyboard Guard", ignored);
-            }
-        }
-
         private void SetStatus(string status)
         {
             lastStatus = status;

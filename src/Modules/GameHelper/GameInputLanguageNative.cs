@@ -133,11 +133,6 @@ namespace GuardCenter
             return GetForegroundWindow();
         }
 
-        internal static IntPtr InstallForegroundHook(WinEventProc callback)
-        {
-            return InstallEventHook(EventSystemForeground, callback);
-        }
-
         internal static IntPtr InstallEventHook(uint eventType, WinEventProc callback)
         {
             return SetWinEventHook(eventType, eventType, IntPtr.Zero, callback,

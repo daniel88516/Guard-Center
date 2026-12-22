@@ -1880,11 +1880,6 @@ namespace GuardCenter
             Activate();
         }
 
-        internal void ShowDeviceGuard()
-        {
-            SelectModule(1);
-        }
-
         internal void ShowPowerGuard()
         {
             SelectModule(6);
@@ -3020,35 +3015,6 @@ namespace GuardCenter
                     ? "正在建立一次完整裝置快照；兩個視窗將共用結果。"
                     : "重新整理時只掃描一次完整裝置樹。滑到底載入下一批時只建立 UI item，不會重新掃描硬體。",
                 CreateDeviceGuardLandingActions(), false);
-        }
-
-        private string BuildDeviceGuardDescription(DeviceGuardDevice device)
-        {
-            var parts = new List<string> { device.CategoryName };
-            if (!string.IsNullOrWhiteSpace(device.Manufacturer)) parts.Add(device.Manufacturer);
-            if (!string.IsNullOrWhiteSpace(device.DriverVersion)) parts.Add("Driver " + device.DriverVersion);
-            parts.Add(DeviceRepairStateText(device.RepairState));
-            string result = string.Join(" | ", parts.ToArray()) + ".";
-            string detail = !string.IsNullOrWhiteSpace(device.ResultMessage)
-                ? device.ResultMessage
-                : device.UnsupportedReason;
-            return string.IsNullOrWhiteSpace(detail) ? result : result + Environment.NewLine + detail;
-        }
-
-        private static string DeviceRepairStateText(DeviceRepairState state)
-        {
-            if (state == DeviceRepairState.Repairing) return "Repairing";
-            if (state == DeviceRepairState.Succeeded) return "Verified";
-            if (state == DeviceRepairState.Partial) return "Partially repaired";
-            if (state == DeviceRepairState.Skipped) return "Skipped";
-            if (state == DeviceRepairState.Unsupported) return "Not supported";
-            if (state == DeviceRepairState.Failed) return "Failed";
-            if (state == DeviceRepairState.RebootRequired) return "Restart required";
-            if (state == DeviceRepairState.NeedsDriver) return "Driver required";
-            if (state == DeviceRepairState.Ambiguous) return "Ambiguous identity";
-            if (state == DeviceRepairState.RiskDeclined) return "Risk not authorized";
-            if (state == DeviceRepairState.Canceled) return "Canceled";
-            return "Ready";
         }
 
         private void RenderKeyboardPage()
@@ -4351,31 +4317,6 @@ namespace GuardCenter
             displayListRestoreOffset = 0;
         }
 
-        private void RenderVsrGuardShortcutPage()
-        {
-            ConfigureHeader("VSR Guard",
-                "Open NVIDIA's native video and RTX enhancement settings.", false);
-            SettingsStack.Children.Clear();
-            audioDependentCards.Clear();
-
-            vsrGuardSnapshot = vsrGuardModule.Refresh();
-            Button openNvidia = CreateActionButton("Open NVIDIA Control Panel", true,
-                async delegate
-                {
-                    await RunVsrGuardActionAsync(delegate
-                    {
-                        return Task.FromResult(vsrGuardModule.OpenNvidiaControlPanel());
-                    });
-                });
-            openNvidia.IsEnabled = !vsrGuardBusy;
-
-            AddSection("NVIDIA Control Panel");
-            AddCard("NVIDIA video settings",
-                "Open the native NVIDIA Control Panel to manage Super Resolution, quality, HDR and deinterlacing.",
-                openNvidia, false);
-            RefreshStatus();
-        }
-
         private void RenderVsrGuardPage()
         {
             ConfigureHeader("VSR Guard",
@@ -4518,189 +4459,6 @@ namespace GuardCenter
             RefreshStatus();
         }
 
-        private UIElement CreateNvidiaVideoImageSettingsPanel(Brush good, Brush warning)
-        {
-            var outer = new Border
-            {
-                Background = BrushFromRgb(0x18, 0x20, 0x2D),
-                BorderBrush = CardBorderBrush,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(Z(10)),
-                Padding = ZThickness(22, 20, 22, 20),
-                Margin = ZThickness(0, 0, 0, 14)
-            };
-
-            var columns = new Grid();
-            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.36, GridUnitType.Star) });
-            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
-            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.64, GridUnitType.Star) });
-
-            var deinterlace = new Border
-            {
-                BorderBrush = CardBorderBrush,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(Z(8)),
-                Padding = ZThickness(18, 16, 18, 16)
-            };
-            Grid.SetColumn(deinterlace, 0);
-            var deinterlaceStack = new StackPanel();
-            deinterlaceStack.Children.Add(new TextBlock
-            {
-                Text = "Deinterlacing",
-                FontSize = Z(17),
-                FontWeight = FontWeights.SemiBold,
-                Foreground = TextBrush,
-                Margin = ZThickness(0, 0, 0, 14)
-            });
-            var inverseTelecine = new CheckBox
-            {
-                Content = "Use inverse telecine",
-                IsChecked = true,
-                IsEnabled = !vsrGuardBusy && vsrGuardSnapshot.NvidiaGpuPresent,
-                FontSize = Z(15),
-                Foreground = TextBrush,
-                ToolTip = "Click to open this setting in NVIDIA Control Panel."
-            };
-            inverseTelecine.Click += async delegate
-            {
-                await RunVsrGuardActionAsync(delegate
-                {
-                    VsrGuardActionResult result = vsrGuardModule.OpenNvidiaControlPanel();
-                    if (result.Success)
-                    {
-                        result.Message = "Opened NVIDIA Control Panel to adjust inverse telecine.";
-                    }
-                    return Task.FromResult(result);
-                });
-            };
-            deinterlaceStack.Children.Add(inverseTelecine);
-            deinterlace.Child = deinterlaceStack;
-            columns.Children.Add(deinterlace);
-
-            var rtx = new Border
-            {
-                BorderBrush = CardBorderBrush,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(Z(8)),
-                Padding = ZThickness(18, 16, 18, 16)
-            };
-            Grid.SetColumn(rtx, 2);
-            var rtxStack = new StackPanel();
-            rtxStack.Children.Add(new TextBlock
-            {
-                Text = "RTX video enhancement",
-                FontSize = Z(17),
-                FontWeight = FontWeights.SemiBold,
-                Foreground = TextBrush,
-                Margin = ZThickness(0, 0, 0, 14)
-            });
-
-            var superResolution = new CheckBox
-            {
-                Content = "Super Resolution",
-                IsChecked = vsrGuardSnapshot.VsrStateKnown && vsrGuardSnapshot.VsrEnabled,
-                IsEnabled = !vsrGuardBusy && vsrGuardSnapshot.VsrStateKnown
-                    && vsrGuardSnapshot.NvidiaRtxSupported && vsrGuardSnapshot.NvidiaGpuHealthy,
-                FontSize = Z(15),
-                FontWeight = FontWeights.SemiBold,
-                Foreground = TextBrush,
-                Margin = ZThickness(0, 0, 0, 8)
-            };
-            superResolution.Click += async delegate
-            {
-                bool enable = superResolution.IsChecked == true;
-                await RunVsrGuardActionAsync(delegate
-                {
-                    return enable ? vsrGuardModule.EnableVsrAsync() : vsrGuardModule.DisableVsrAsync();
-                });
-            };
-            rtxStack.Children.Add(superResolution);
-
-            var statusRow = new DockPanel { Margin = ZThickness(0, 0, 0, 14) };
-            statusRow.Children.Add(new TextBlock
-            {
-                Text = "Status: ",
-                FontSize = Z(14),
-                Foreground = MutedBrush
-            });
-            statusRow.Children.Add(new TextBlock
-            {
-                Text = !vsrGuardSnapshot.VsrStateKnown
-                    ? "Unknown"
-                    : (vsrGuardSnapshot.VsrEnabled ? "Enabled" : "Disabled"),
-                FontSize = Z(14),
-                FontWeight = FontWeights.SemiBold,
-                Foreground = vsrGuardSnapshot.VsrEnabled ? good : warning
-            });
-            rtxStack.Children.Add(statusRow);
-
-            rtxStack.Children.Add(new TextBlock
-            {
-                Text = "Quality",
-                FontSize = Z(14),
-                Foreground = MutedBrush,
-                Margin = ZThickness(0, 0, 0, 6)
-            });
-            var quality = new ComboBox
-            {
-                MinWidth = Z(190),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                FontSize = Z(14),
-                Padding = ZThickness(10, 7, 10, 7),
-                IsEnabled = !vsrGuardBusy && vsrGuardSnapshot.NvidiaGpuPresent,
-                ToolTip = "Choose a value to open NVIDIA Control Panel and apply the quality there."
-            };
-            quality.Items.Add("1");
-            quality.Items.Add("2");
-            quality.Items.Add("3");
-            quality.Items.Add("4");
-            quality.SelectedIndex = 2;
-            quality.SelectionChanged += async delegate
-            {
-                await RunVsrGuardActionAsync(delegate
-                {
-                    VsrGuardActionResult result = vsrGuardModule.OpenNvidiaControlPanel();
-                    if (result.Success)
-                    {
-                        result.Message = "Opened NVIDIA Control Panel to set RTX Video quality to "
-                            + (quality.SelectedIndex + 1) + ".";
-                    }
-                    return Task.FromResult(result);
-                });
-            };
-            rtxStack.Children.Add(quality);
-
-            var hdr = new CheckBox
-            {
-                Content = "High Dynamic Range",
-                IsChecked = false,
-                IsEnabled = !vsrGuardBusy,
-                FontSize = Z(15),
-                Foreground = MutedBrush,
-                Margin = ZThickness(0, 16, 0, 4),
-                ToolTip = "Click to open Windows display settings and enable HDR first."
-            };
-            hdr.Click += async delegate
-            {
-                await RunVsrGuardActionAsync(delegate
-                {
-                    return Task.FromResult(vsrGuardModule.OpenWindowsHdrSettings());
-                });
-            };
-            rtxStack.Children.Add(hdr);
-            rtxStack.Children.Add(new TextBlock
-            {
-                Text = "Enable HDR in Windows display settings",
-                FontSize = Z(13),
-                Foreground = MutedBrush
-            });
-
-            rtx.Child = rtxStack;
-            columns.Children.Add(rtx);
-            outer.Child = columns;
-            return outer;
-        }
-
         private UIElement CreateVsrGuardActionPanel(string badgeText, Brush badgeBrush,
             string actionText, bool primary, RoutedEventHandler action)
         {
@@ -4747,7 +4505,11 @@ namespace GuardCenter
             finally
             {
                 vsrGuardBusy = false;
-                RenderVsrGuardPage();
+                // The user may have opened another page while the action ran.
+                if (selectedModuleIndex == 9 && !audioRefreshClosed)
+                {
+                    RenderVsrGuardPage();
+                }
             }
         }
 
@@ -5412,16 +5174,25 @@ namespace GuardCenter
                     return;
                 }
                 uacGuardStatus = status;
-                StatusTextBlock.Text = status.StatusText;
-                if (selectedModuleIndex == 7)
-                {
-                    RenderUacGuardPageCore();
-                }
+                ShowUacGuardStatus(status.StatusText);
             }
             catch (Exception ex)
             {
                 AppendUacGuardLog("ERROR  狀態檢查失敗：" + ex.Message);
-                StatusTextBlock.Text = "UAC Guard status check failed.";
+                if (version == uacGuardRefreshVersion)
+                {
+                    ShowUacGuardStatus("UAC Guard status check failed.");
+                }
+            }
+        }
+
+        // The status can arrive after the user opened another page.
+        private void ShowUacGuardStatus(string text)
+        {
+            if (selectedModuleIndex == 7 && !audioRefreshClosed)
+            {
+                RenderUacGuardPageCore();
+                StatusTextBlock.Text = text;
             }
         }
 
@@ -5466,17 +5237,21 @@ namespace GuardCenter
                 }
                 ShowUacGuardResult(result);
             }
+            catch (Exception ex)
+            {
+                ShowUacGuardResult(new UacGuardActionResult
+                {
+                    Success = false,
+                    Message = ex.Message,
+                    Timestamp = DateTimeOffset.Now
+                });
+            }
             finally
             {
                 settings.UacGuard.AutomaticAuthorizationPaused = automaticAuthorizationWasPaused;
                 uacGuardBusy = false;
                 uacGuardBusyOperation = string.Empty;
-                uacGuardStatus = await uacGuardModule.GetStatusAsync();
-                if (selectedModuleIndex == 7)
-                {
-                    RenderUacGuardPageCore();
-                    StatusTextBlock.Text = uacGuardStatus.StatusText;
-                }
+                BeginUacGuardRefresh();
             }
         }
 
@@ -5511,12 +5286,7 @@ namespace GuardCenter
             {
                 uacGuardBusy = false;
                 uacGuardBusyOperation = string.Empty;
-                uacGuardStatus = await uacGuardModule.GetStatusAsync();
-                if (selectedModuleIndex == 7)
-                {
-                    RenderUacGuardPageCore();
-                    StatusTextBlock.Text = uacGuardStatus.StatusText;
-                }
+                BeginUacGuardRefresh();
             }
         }
 
@@ -5550,7 +5320,7 @@ namespace GuardCenter
             RenderUacGuardPageCore();
             try
             {
-                await uacGuardModule.StopGsudoSessionAsync();
+                UacGuardActionResult stop = await uacGuardModule.StopGsudoSessionAsync();
                 settings.UacGuard.AutomaticAuthorizationPaused = false;
                 settings.UacGuard.AuthorizationMode = requestedMode;
                 controller.SaveSettings();
@@ -5570,8 +5340,10 @@ namespace GuardCenter
                 {
                     ShowUacGuardResult(new UacGuardActionResult
                     {
-                        Success = true,
-                        Message = "已切換到 Codex 行程週期；偵測到 Codex 後會自動綁定目前 PID。",
+                        Success = stop.Success,
+                        Message = "已切換到 Codex 行程週期；偵測到 Codex 後會自動綁定目前 PID。"
+                            + (stop.Success ? string.Empty
+                                : "\n\n但原本的管理員工作階段沒有終止，請按「立即終止工作階段」：" + stop.Message),
                         Timestamp = DateTimeOffset.Now
                     }, false);
                 }
@@ -5580,12 +5352,7 @@ namespace GuardCenter
             {
                 uacGuardBusy = false;
                 uacGuardBusyOperation = string.Empty;
-                uacGuardStatus = await uacGuardModule.GetStatusAsync();
-                if (selectedModuleIndex == 7)
-                {
-                    RenderUacGuardPageCore();
-                    StatusTextBlock.Text = uacGuardStatus.StatusText;
-                }
+                BeginUacGuardRefresh();
             }
         }
 
@@ -5682,7 +5449,10 @@ namespace GuardCenter
         private void ShowUacGuardResult(UacGuardActionResult result, bool showSuccessDialog = true)
         {
             AppendUacGuardLog((result.Success ? "OK     " : "ERROR  ") + result.Message);
-            StatusTextBlock.Text = result.Message;
+            if (selectedModuleIndex == 7)
+            {
+                StatusTextBlock.Text = result.Message;
+            }
             if (!result.Success || showSuccessDialog)
             {
                 System.Windows.MessageBox.Show(result.Message,
@@ -6850,69 +6620,6 @@ namespace GuardCenter
             return card;
         }
 
-        private void AddGameHelperAppCard(string title, string description, string iconPath, UIElement rightContent)
-        {
-            var card = new Border
-            {
-                Background = CardBrush,
-                BorderBrush = CardBorderBrush,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(7),
-                MinHeight = Z(84),
-                Padding = ZThickness(18, 14, 18, 14),
-                Margin = ZThickness(0, 0, 0, 8)
-            };
-
-            var grid = new Grid();
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = Z(150) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            UIElement icon = CreateFileIcon(iconPath);
-            icon.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
-            icon.SetValue(MarginProperty, ZThickness(0, 0, 16, 0));
-            Grid.SetColumn(icon, 0);
-            grid.Children.Add(icon);
-
-            var textStack = new StackPanel
-            {
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            textStack.Children.Add(new TextBlock
-            {
-                Text = title,
-                FontSize = Z(15),
-                FontWeight = FontWeights.SemiBold,
-                Foreground = TextBrush,
-                TextWrapping = TextWrapping.Wrap
-            });
-            textStack.Children.Add(new TextBlock
-            {
-                Text = description,
-                FontSize = Z(13),
-                Foreground = MutedBrush,
-                Margin = ZThickness(0, 4, 0, 0),
-                TextWrapping = TextWrapping.Wrap
-            });
-
-            Grid.SetColumn(textStack, 1);
-            grid.Children.Add(textStack);
-
-            if (rightContent != null)
-            {
-                rightContent.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
-                rightContent.SetValue(MarginProperty, ZThickness(24, 0, 0, 0));
-                Grid.SetColumn(rightContent, 2);
-                grid.Children.Add(rightContent);
-                AttachAdaptiveTwoColumnLayout(card, grid, textStack, rightContent, Z(620));
-            }
-
-            card.Child = grid;
-            SettingsStack.Children.Add(card);
-        }
-
         private void AttachAdaptiveTwoColumnLayout(Border card, Grid grid, UIElement primary, UIElement secondary, double stackBelowWidth)
         {
             if (secondary == null)
@@ -7709,30 +7416,6 @@ namespace GuardCenter
             return panel;
         }
 
-        private UIElement CreateDeviceGuardActions()
-        {
-            var buttons = new List<Button>();
-            Button repairAll = CreateActionButton("Repair all", true, delegate
-            {
-                controller.RepairAllDevices();
-            });
-            repairAll.IsEnabled = !controller.IsDeviceGuardRepairing()
-                && controller.GetDeviceGuardDevices().Exists(delegate(DeviceGuardDevice device)
-                {
-                    return device.CanRepair && device.IncludeInRepairAll;
-                });
-            buttons.Add(repairAll);
-
-            Button refresh = CreateActionButton("Refresh", false, delegate
-            {
-                controller.RefreshDeviceGuard();
-            });
-            refresh.IsEnabled = !controller.IsDeviceGuardScanning() && !controller.IsDeviceGuardRepairing();
-            buttons.Add(refresh);
-            buttons.Add(CreateActionButton("Open log", false, delegate { controller.OpenLog(); }));
-            return CreateResponsiveButtonGrid(buttons);
-        }
-
         private UIElement CreateKeyboardActions()
         {
             var panel = CreateButtonRow();
@@ -8209,114 +7892,6 @@ namespace GuardCenter
                 "Vertical Post",
                 "Horizontal Bars"
             };
-        }
-
-        private ComboBoxItem CreateCrosshairStyleItem(string style)
-        {
-            var row = new Grid
-            {
-                Height = Z(44),
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Stretch
-            };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Z(46)) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            row.Children.Add(new TextBlock
-            {
-                Text = CrosshairStyleGlyph(style),
-                Width = Z(38),
-                Height = Z(34),
-                FontSize = Z(21),
-                FontFamily = new FontFamily("Segoe UI Symbol"),
-                Foreground = AccentBrush,
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                TextAlignment = TextAlignment.Center,
-                LineHeight = Z(28)
-            });
-
-            var label = new TextBlock
-            {
-                Text = style,
-                FontSize = Z(15),
-                FontWeight = FontWeights.SemiBold,
-                Foreground = TextBrush,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = ZThickness(8, 0, 0, 0)
-            };
-            Grid.SetColumn(label, 1);
-            row.Children.Add(label);
-
-            return new ComboBoxItem
-            {
-                Tag = style,
-                Content = row,
-                MinHeight = Z(48),
-                Padding = ZThickness(8, 2, 8, 2),
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                VerticalContentAlignment = VerticalAlignment.Center
-            };
-        }
-
-        private Button CreateCrosshairStyleButton(string style)
-        {
-            var button = new Button
-            {
-                Tag = style,
-                Width = Z(152),
-                Height = Z(58),
-                Margin = ZThickness(0, 0, 10, 10),
-                BorderThickness = new Thickness(1),
-                FontSize = Z(13)
-            };
-            ApplyCrosshairStyleButtonState(button, false);
-            return button;
-        }
-
-        private void ApplyCrosshairStyleButtonState(Button button, bool selected)
-        {
-            string style = button.Tag == null ? "Classic" : button.Tag.ToString();
-            button.Background = selected ? BrushFromRgb(0x21, 0x35, 0x55) : BrushFromRgb(0x1E, 0x2A, 0x3E);
-            button.BorderBrush = selected ? AccentBrush : CardBorderBrush;
-            button.BorderThickness = selected ? new Thickness(2) : new Thickness(1);
-            button.Content = CreateCrosshairStyleButtonContent(style, selected);
-        }
-
-        private UIElement CreateCrosshairStyleButtonContent(string style, bool selected)
-        {
-            var grid = new Grid
-            {
-                Margin = ZThickness(10, 6, 10, 6)
-            };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Z(42)) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            grid.Children.Add(new TextBlock
-            {
-                Text = CrosshairStyleGlyph(style),
-                FontSize = Z(24),
-                FontFamily = new FontFamily("Consolas"),
-                Foreground = selected ? AccentBrush : MutedBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextAlignment = TextAlignment.Center
-            });
-
-            var label = new TextBlock
-            {
-                Text = style,
-                FontSize = Z(13),
-                FontWeight = FontWeights.SemiBold,
-                Foreground = TextBrush,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = ZThickness(8, 0, 0, 0)
-            };
-            Grid.SetColumn(label, 1);
-            grid.Children.Add(label);
-            return grid;
         }
 
         private static string CrosshairStyleGlyph(string style)
@@ -9563,36 +9138,6 @@ namespace GuardCenter
             return dialog;
         }
 
-        private void PlaceCrosshairSettingsDialog(Window dialog)
-        {
-            Window owner = dialog.Owner ?? this;
-            Rect workArea = GetMonitorWorkAreaInDips(owner);
-            double margin = GetDialogScreenMargin(workArea);
-            FitDialogToWorkArea(dialog, workArea, margin);
-
-            double dialogWidth = GetWindowLayoutWidth(dialog);
-            double dialogHeight = GetWindowLayoutHeight(dialog);
-            Rect bounds = workArea;
-            if (owner != null && owner.IsVisible)
-            {
-                Rect ownerBounds = GetWindowBoundsInDips(owner);
-                ownerBounds.Intersect(workArea);
-                if (!ownerBounds.IsEmpty && ownerBounds.Width > 0 && ownerBounds.Height > 0)
-                {
-                    bounds = ownerBounds;
-                }
-            }
-
-            double left = bounds.Left + ((bounds.Width - dialogWidth) / 2.0);
-            double top = bounds.Top + ((bounds.Height - dialogHeight) / 2.0);
-
-            left = Clamp(left, workArea.Left + margin, workArea.Right - dialogWidth - margin);
-            top = Clamp(top, workArea.Top + margin, workArea.Bottom - dialogHeight - margin);
-
-            dialog.Left = Math.Round(left);
-            dialog.Top = Math.Round(top);
-        }
-
         private void AddGameHelperPickerCard(Panel target, GameHelperAppCandidate candidate,
             string actionText, bool primaryAction, RoutedEventHandler onClick)
         {
@@ -9959,23 +9504,6 @@ namespace GuardCenter
             Grid.SetColumn(toggle, 1);
             row.Children.Add(toggle);
             return row;
-        }
-
-        private void AddDialogMessageCard(Panel target, string title, string description)
-        {
-            AddCardToPanel(target, title, description, null, false);
-        }
-
-        private UIElement CreateGameHelperRefreshActions()
-        {
-            var panel = CreateButtonRow();
-            panel.Children.Add(CreateActionButton("Refresh", false, delegate
-            {
-                controller.RefreshGameHelperInstalledApps();
-                RenderGameHelperPage();
-                RefreshStatus();
-            }));
-            return panel;
         }
 
         private static bool GameHelperCandidateMatches(GameHelperAppCandidate candidate, string query)
@@ -10399,17 +9927,6 @@ namespace GuardCenter
             }
         }
 
-        private TextBlock CreateProgressiveCountText()
-        {
-            return new TextBlock
-            {
-                FontSize = Z(12),
-                Foreground = MutedBrush,
-                VerticalAlignment = VerticalAlignment.Center,
-                Text = "Loading"
-            };
-        }
-
         private double GetProgressiveListHeight(double viewportRatio, double minimum, double maximum)
         {
             double viewport = ContentScrollViewer == null ? ActualHeight : ContentScrollViewer.ViewportHeight;
@@ -10428,21 +9945,6 @@ namespace GuardCenter
             audioMixerPresenter = null;
             appGuardPresenter = null;
             displayMonitorPresenter = null;
-        }
-
-        private UIElement CreateReadOnlyValue(string value, double width)
-        {
-            return new TextBox
-            {
-                Text = value,
-                Width = Z(width),
-                IsReadOnly = true,
-                FontSize = Z(13),
-                Foreground = TextBrush,
-                Background = BrushFromRgb(0x0E, 0x12, 0x1B),
-                BorderBrush = CardBorderBrush,
-                Padding = ZThickness(8, 5, 8, 5)
-            };
         }
 
         private UIElement CreateStaticValue(string value)

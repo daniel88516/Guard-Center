@@ -308,6 +308,7 @@ namespace GuardCenter
                     loadError = ex.Message;
                 }
                 loadingApps = false;
+                if (closed) return;
                 if (showingAllApps)
                 {
                     renderList();

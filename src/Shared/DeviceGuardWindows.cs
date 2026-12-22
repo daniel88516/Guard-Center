@@ -994,39 +994,10 @@ namespace GuardCenter
             controller.RepairCoreHardware(item.Id, authorized);
         }
 
-        private static string BuildCoreHardwareDescription(CoreHardwareItem item)
-        {
-            var parts = new List<string>
-            {
-                "狀態 " + CoreHealthLabel(item.Health),
-                "Problem Code " + item.ProblemCode
-            };
-            if (!string.IsNullOrWhiteSpace(item.Manufacturer)) parts.Add(item.Manufacturer);
-            if (!string.IsNullOrWhiteSpace(item.DriverVersion)) parts.Add("Driver " + item.DriverVersion);
-            if (!string.IsNullOrWhiteSpace(item.DriverInfPath)) parts.Add(item.DriverInfPath);
-            string detail = string.Join(" | ", parts.ToArray()) + ".";
-            if (item.FromBaseline) detail += Environment.NewLine + "已由持久健康基線識別。";
-            if (item.IdentityAmbiguous) detail += Environment.NewLine + "符合多個候選，已禁止自動操作。";
-            if (item.UsbRestartBlocked) detail += Environment.NewLine + item.UsbRestartBlockReason;
-            if (!string.IsNullOrWhiteSpace(item.ResultMessage)) detail += Environment.NewLine + item.ResultMessage;
-            return detail;
-        }
-
         private static string CoreCapabilityLabel(CoreHardwareCapability capability)
         {
             return capability == CoreHardwareCapability.Usb ? "USB Host Controller" : capability.ToString();
         }
 
-        private static string CoreHealthLabel(CoreHardwareHealth health)
-        {
-            if (health == CoreHardwareHealth.Healthy) return "正常";
-            if (health == CoreHardwareHealth.Degraded) return "異常";
-            if (health == CoreHardwareHealth.Disabled) return "已停用";
-            if (health == CoreHardwareHealth.DriverMissing) return "驅動未載入";
-            if (health == CoreHardwareHealth.Missing) return "缺失";
-            if (health == CoreHardwareHealth.RebootRequired) return "需要重新啟動";
-            if (health == CoreHardwareHealth.Ambiguous) return "無法唯一辨識";
-            return "無法確認";
-        }
     }
 }

@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Interop;
 using System.Windows.Threading;
 
@@ -1192,6 +1193,92 @@ namespace GuardCenter.Tests
         // Draws the real page into an image without starting the modules that change the system.
         private static int RunGuardPageSnapshot(string path, bool healthGuard)
         {
+            return WithMainWindow(delegate(MainWindow window, GpuGuardModule gpu, HealthGuardModule health)
+            {
+                if (healthGuard) window.ShowHealthGuard();
+                else window.ShowGpuGuard();
+                var root = (System.Windows.FrameworkElement)window.Content;
+                ((System.Windows.Controls.Panel)root).Background = window.Background;
+                var until = DateTime.UtcNow.AddSeconds(3);
+                while (DateTime.UtcNow < until)
+                {
+                    root.Measure(new System.Windows.Size(1280, 1900));
+                    root.Arrange(new System.Windows.Rect(0, 0, 1280, 1900));
+                    root.UpdateLayout();
+                    window.Dispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
+                    Thread.Sleep(50);
+                }
+                var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(1280, 1900, 96, 96,
+                    System.Windows.Media.PixelFormats.Pbgra32);
+                bitmap.Render(root);
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                using (FileStream output = File.Create(path)) encoder.Save(output);
+                Console.WriteLine("STATUS " + (healthGuard ? health.StatusText : gpu.StatusText));
+            });
+        }
+
+        // Uses the real window without showing it. The UAC part only reads the current status.
+        private static int RunMainWindowPageTest()
+        {
+            return WithMainWindow(delegate(MainWindow window, GpuGuardModule gpu, HealthGuardModule health)
+            {
+                const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+                FieldInfo selected = typeof(MainWindow).GetField("selectedModuleIndex", hidden);
+                var title = (System.Windows.Controls.TextBlock)window.FindName("PageTitleText");
+                var status = (System.Windows.Controls.TextBlock)window.FindName("StatusTextBlock");
+                Run("a finished VSR action leaves the page that is open now alone", delegate
+                {
+                    selected.SetValue(window, 9);
+                    var finish = new TaskCompletionSource<VsrGuardActionResult>();
+                    var action = (Task)typeof(MainWindow).GetMethod("RunVsrGuardActionAsync", hidden).Invoke(window,
+                        new object[] { new Func<Task<VsrGuardActionResult>>(delegate { return finish.Task; }) });
+                    AssertEqual("VSR Guard", title.Text, "the running action shows its page");
+                    window.ShowHealthGuard();
+                    finish.SetResult(new VsrGuardActionResult { Success = true, Message = "done" });
+                    PumpUntil(action, 5000);
+                    AssertEqual("Health Guard", title.Text, "page after the action finished");
+                });
+                Run("a UAC status that arrives late leaves the status line of another page alone", delegate
+                {
+                    selected.SetValue(window, 7);
+                    typeof(MainWindow).GetField("uacGuardModule", hidden).SetValue(window, new UacGuardModule());
+                    typeof(MainWindow).GetMethod("BeginUacGuardRefresh", hidden).Invoke(window, null);
+                    window.ShowHealthGuard();
+                    string expected = status.Text;
+                    FieldInfo result = typeof(MainWindow).GetField("uacGuardStatus", hidden);
+                    var watch = Stopwatch.StartNew();
+                    while (result.GetValue(window) == null && watch.ElapsedMilliseconds < 30000) PumpDispatcher(100);
+                    AssertTrue(result.GetValue(window) != null, "the status was read");
+                    PumpDispatcher(100);
+                    AssertEqual(expected, status.Text, "status line");
+                });
+            });
+        }
+
+        private static void PumpUntil(Task task, int timeoutMilliseconds)
+        {
+            var watch = Stopwatch.StartNew();
+            while (!task.IsCompleted && watch.ElapsedMilliseconds < timeoutMilliseconds) PumpDispatcher(20);
+            AssertTrue(task.IsCompleted, "the operation ended in time");
+            task.GetAwaiter().GetResult();
+        }
+
+        private static void PumpDispatcher(int milliseconds)
+        {
+            var frame = new DispatcherFrame();
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(milliseconds) };
+            timer.Tick += delegate
+            {
+                timer.Stop();
+                frame.Continue = false;
+            };
+            timer.Start();
+            Dispatcher.PushFrame(frame);
+        }
+
+        private static int WithMainWindow(Action<MainWindow, GpuGuardModule, HealthGuardModule> use)
+        {
             // The real App class would run the normal startup: it activates a running Guard Center or,
             // without one, starts every module. A plain application only needs the same theme.
             var app = new System.Windows.Application
@@ -1242,30 +1329,11 @@ namespace GuardCenter.Tests
                     new DeviceGuardModule(), new KeyboardGuardModule(settings.Keyboard), gameHelper,
                     new AppGuardModule(), new LinkGuardModule(settings.LinkGuard), display,
                     new VsrGuardModule(), gpu, health, power);
-                if (healthGuard) window.ShowHealthGuard();
-                else window.ShowGpuGuard();
-                var root = (System.Windows.FrameworkElement)window.Content;
-                ((System.Windows.Controls.Panel)root).Background = window.Background;
-                var until = DateTime.UtcNow.AddSeconds(3);
-                while (DateTime.UtcNow < until)
-                {
-                    root.Measure(new System.Windows.Size(1280, 1900));
-                    root.Arrange(new System.Windows.Rect(0, 0, 1280, 1900));
-                    root.UpdateLayout();
-                    window.Dispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
-                    Thread.Sleep(50);
-                }
-                var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(1280, 1900, 96, 96,
-                    System.Windows.Media.PixelFormats.Pbgra32);
-                bitmap.Render(root);
-                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
-                using (FileStream output = File.Create(path)) encoder.Save(output);
-                Console.WriteLine("STATUS " + (healthGuard ? health.StatusText : gpu.StatusText));
+                use(window, gpu, health);
             }
             Directory.Delete(folder, true);
             app.Shutdown();
-            return 0;
+            return failures == 0 ? 0 : 1;
         }
 
         // Reads the real event log and GPU; run it by name on a computer with an NVIDIA GPU.

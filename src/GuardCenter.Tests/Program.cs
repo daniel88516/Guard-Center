@@ -160,6 +160,10 @@ namespace GuardCenter.Tests
             {
                 return RunCrashGuardRestartLiveTest();
             }
+            if (args.Length > 0 && string.Equals(args[0], "main-window-page-test", StringComparison.OrdinalIgnoreCase))
+            {
+                return RunMainWindowPageTest();
+            }
             if (args.Length == 2 && string.Equals(args[0], "gpu-guard-page-snapshot", StringComparison.OrdinalIgnoreCase))
             {
                 return RunGuardPageSnapshot(args[1], false);
