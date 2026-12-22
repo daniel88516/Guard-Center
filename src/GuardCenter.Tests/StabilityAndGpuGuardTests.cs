@@ -1191,12 +1191,14 @@ namespace GuardCenter.Tests
         }
 
         // Draws the real page into an image without starting the modules that change the system.
-        private static int RunGuardPageSnapshot(string path, bool healthGuard)
+        private static int RunGuardPageSnapshot(string path, int moduleIndex)
         {
             return WithMainWindow(delegate(MainWindow window, GpuGuardModule gpu, HealthGuardModule health)
             {
-                if (healthGuard) window.ShowHealthGuard();
-                else window.ShowGpuGuard();
+                if (moduleIndex == 11) window.ShowHealthGuard();
+                else if (moduleIndex == 10) window.ShowGpuGuard();
+                else typeof(MainWindow).GetMethod("RenderSettingsPage", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(window, null);
                 var root = (System.Windows.FrameworkElement)window.Content;
                 ((System.Windows.Controls.Panel)root).Background = window.Background;
                 var until = DateTime.UtcNow.AddSeconds(3);
@@ -1214,13 +1216,18 @@ namespace GuardCenter.Tests
                 var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
                 encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
                 using (FileStream output = File.Create(path)) encoder.Save(output);
-                Console.WriteLine("STATUS " + (healthGuard ? health.StatusText : gpu.StatusText));
+                Console.WriteLine("STATUS " + (moduleIndex == 11 ? health.StatusText : gpu.StatusText));
             });
         }
 
         // Uses the real window without showing it. The UAC part only reads the current status.
         private static int RunMainWindowPageTest()
         {
+            Run("the version shows the build date and the short commit", delegate
+            {
+                AssertEqual("2026.12.22 (75957a9)", MainWindow.FormatVersion("2026.12.22+75957a93b2fe38f25a41"), "Git build");
+                AssertEqual("2026.12.22", MainWindow.FormatVersion("2026.12.22"), "build outside Git");
+            });
             return WithMainWindow(delegate(MainWindow window, GpuGuardModule gpu, HealthGuardModule health)
             {
                 const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;

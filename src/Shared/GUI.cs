@@ -2891,6 +2891,19 @@ namespace GuardCenter
 
             AddSection("Appearance");
             AddCard("Application icon", string.Empty, CreateApplicationIconEditor(), false);
+
+            AddSection("About");
+            var version = (System.Reflection.AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
+                typeof(MainWindow).Assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute));
+            AddCard("Version", FormatVersion(version == null ? string.Empty : version.InformationalVersion), null, false);
+        }
+
+        // "2026.12.22+75957a93b2..." becomes "2026.12.22 (75957a9)". A build outside Git has no commit.
+        internal static string FormatVersion(string informationalVersion)
+        {
+            string[] parts = (informationalVersion ?? string.Empty).Split(new[] { '+' }, 2);
+            return parts.Length < 2 || parts[1].Length < 7 ? parts[0]
+                : parts[0] + " (" + parts[1].Substring(0, 7) + ")";
         }
 
         private UIElement CreateApplicationIconEditor()

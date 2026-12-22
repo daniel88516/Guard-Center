@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- The build date. The SDK adds the Git commit to the informational version. -->
+    <Version>$([System.DateTime]::Now.ToString('yyyy.M.d'))</Version>
+  </PropertyGroup>
+</Project>

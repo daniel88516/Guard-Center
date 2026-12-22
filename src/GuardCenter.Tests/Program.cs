@@ -166,11 +166,15 @@ namespace GuardCenter.Tests
             }
             if (args.Length == 2 && string.Equals(args[0], "gpu-guard-page-snapshot", StringComparison.OrdinalIgnoreCase))
             {
-                return RunGuardPageSnapshot(args[1], false);
+                return RunGuardPageSnapshot(args[1], 10);
+            }
+            if (args.Length == 2 && string.Equals(args[0], "settings-page-snapshot", StringComparison.OrdinalIgnoreCase))
+            {
+                return RunGuardPageSnapshot(args[1], -1);
             }
             if (args.Length == 2 && string.Equals(args[0], "health-guard-page-snapshot", StringComparison.OrdinalIgnoreCase))
             {
-                return RunGuardPageSnapshot(args[1], true);
+                return RunGuardPageSnapshot(args[1], 11);
             }
             if (args.Length > 0 && string.Equals(args[0], "gpu-guard-live-test", StringComparison.OrdinalIgnoreCase))
             {

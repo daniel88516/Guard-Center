@@ -104,6 +104,7 @@ dotnet build "src\GuardCenter.Tests\GuardCenter.Tests.csproj" -c Release
 - `main-window-page-test` 不在完整測試內，修改頁面程式後要另外執行。
 - 名稱含 `live` 的測試與 `write-current` 會讀取或操作真正的系統與硬體，需要時才執行。
 - `health-guard-page-snapshot <png>` 與 `gpu-guard-page-snapshot <png>` 可以把頁面畫成圖片檢查。
+- 版本由 `src\Directory.Build.props` 在建置時自動產生，不用手動修改。先提交再建置，設定頁面顯示的提交編號才會正確。
 - 部署：測試通過後執行 `build.bat --no-pause`，關閉執行中的 Guard Center，再開啟新的 `Guard Center.exe`。
 - 重新啟動 Guard Center 時，Audio Guard 可能依設定把音量歸零，性能模式會回到開機預設。先確認沒有正在播放的聲音，並避免不必要的重新啟動。
 
@@ -143,6 +144,7 @@ dotnet build "src\GuardCenter.Tests\GuardCenter.Tests.csproj" -c Release
 - 系統匣的螢幕亮度滑桿。
 - 單檔版內建 gsudo 安裝檔，新電腦初始化不需要網路。
 - 閃退後自動重新啟動；記錄檔跨版本保留。
+- 設定頁面的 About 顯示版本：建置日期與 Git 提交編號。
 
 **修正**
 
