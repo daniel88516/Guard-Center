@@ -1,49 +1,49 @@
 # Guard Center
 
-## Quick start: Run the exe directly or build it with build.bat
+## 快速開始：直接執行 exe，或用 build.bat 建置
 
-**Guard Center can be packaged as a single `Guard Center.exe` that runs directly on Windows x64. You can also download the source code and double-click `build.bat` to create the exe yourself, without installing or opening Visual Studio.**
+**Guard Center 可打包成單一 `Guard Center.exe`，在 Windows x64 上直接啟動；也可以下載原始碼，雙擊 `build.bat` 自行產生這個 exe，不必安裝或開啟 Visual Studio。**
 
-### If you already have the built exe
+### 已取得建置完成的 exe
 
-Double-click the single-file `Guard Center.exe` to use it. You do not need to install the .NET Desktop Runtime or SDK separately.
-On first launch, it automatically extracts the bundled components it needs to `%LOCALAPPDATA%\Guard Center\Portable`, then starts the main program.
+直接雙擊單檔版本的 `Guard Center.exe` 即可使用，不需要另外安裝 .NET Desktop Runtime 或 SDK。
+首次啟動會自動把內含的必要元件展開至使用者的 `%LOCALAPPDATA%\Guard Center\Portable`，再開啟主程式。
 
-### Build the exe from source
+### 從原始碼產生 exe
 
-1. Download this repository as a ZIP and extract it completely, or clone it with Git.
-2. If the SDK is not installed, install the **Windows x64 version of the .NET 10 SDK** from the [official Microsoft download page](https://dotnet.microsoft.com/en-us/download/dotnet/10.0).
-3. Double-click [`build.bat`](build.bat) in the project root and wait for the build to finish. You can also run it in PowerShell:
+1. 下載此 Repository 的 ZIP 並完整解壓縮，或使用 Git clone。
+2. 如果電腦尚未安裝 SDK，從 [Microsoft 官方下載頁](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) 安裝 **.NET 10 SDK 的 Windows x64 版本**。
+3. 雙擊專案根目錄的 [`build.bat`](build.bat)，等待建置完成；也可以在 PowerShell 執行：
 
    ```powershell
    .\build.bat
    ```
 
-4. Open `dist` and run **`Guard Center.exe`** inside it. `dist` contains only this file, which you can copy by itself to other Windows x64 users. The build also updates the exe with the same name in the project root.
+4. 開啟 `dist`，執行裡面的 **`Guard Center.exe`**。`dist` 只有這一個檔案，可以單獨複製給其他 Windows x64 使用者；建置也會同步更新根目錄的同名 exe。
 
-.NET automatically downloads the required NuGet packages and publishing runtime components. Keep an internet connection available for the first build.
-The `restore` message is a normal step that retrieves project dependencies.
-Build messages are in English. When the build ends, the window stays open until you press any key.
+建置需要的 NuGet 套件與發布用執行元件會由 .NET 自動下載，第一次建置請保持網路連線。
+訊息中的 `restore` 是取得專案相依套件的正常步驟。
+建置訊息使用英文，結束後視窗會保留結果，按任意鍵才關閉。
 
-### If you are prompted about missing components
+### 如果提示缺少元件
 
-| Message or situation | What to do |
+| 提示或情況 | 處理方式 |
 | --- | --- |
-| `dotnet` cannot be found, or the .NET SDK is reported as missing | Install the .NET 10 SDK from the official link above, then reopen `build.bat`. |
-| Package downloads fail or NuGet cannot be reached | Check your internet connection and NuGet sources, then run `build.bat` again. Dependencies will be downloaded automatically. |
-| UAC Guard or another feature prompts for additional components | Follow that module's setup or installation prompt to add the required components, and approve Windows UAC when needed. Hardware features also require compatible devices and drivers. |
+| 找不到 `dotnet`，或顯示未安裝 .NET SDK | 安裝上方官方連結中的 .NET 10 SDK，完成後重新開啟 `build.bat`。 |
+| 套件下載失敗或無法連線至 NuGet | 確認網路連線與 NuGet 來源可用，再執行 `build.bat`；相依套件會自動重新取得。 |
+| 使用 UAC Guard 等功能時提示需要額外元件 | 依該模組的設定／安裝提示補齊必要元件，並在需要時完成 Windows UAC 授權。硬體功能亦需相容的裝置與驅動。 |
 
-The single-file instructions above apply to `dist\Guard Center.exe` produced by `build.bat`.
-The output of a regular `dotnet build` still requires its accompanying files and the .NET Desktop Runtime.
-The GitHub Download ZIP currently contains source code; there are no public release binaries yet. You can build one using the steps above.
+上述單檔使用方式適用於 `build.bat` 產生的 `dist\Guard Center.exe`。
+一般 `dotnet build` 的輸出仍需搭配其附檔與 .NET Desktop Runtime。
+目前 GitHub 的 Download ZIP 提供原始碼，尚無公開 Releases 成品；可依上方步驟自行建置。
 
 ---
 
-## Project overview
+## 專案介紹
 
-Guard Center is a Windows desktop system utility that brings together features otherwise scattered across Windows, drivers, Control Panel, and different applications into one interface.
+Guard Center 是一套專為 Windows 設計的桌面系統工具，將日常使用電腦時分散在 Windows、驅動程式、控制台與不同應用程式中的功能集中到同一個介面。
 
-It currently includes:
+它目前包含：
 
 - Audio Guard
 - Device Guard
@@ -58,214 +58,216 @@ It currently includes:
 - GPU Guard
 - Health Guard
 
-Guard Center is built with **C# / .NET 10 / WPF**.
+Guard Center 採用 **C# / .NET 10 / WPF** 開發。
 
 ---
 
-# Handoff notes for AI agents
+# 給 AI 的接手說明
 
-This README is also the progress report of the project. Read this section and "Progress" below first; the behavior of each feature is described from "Main features" on.
-After changing the program, update "Progress" and the description of the feature in both README files.
+這份 README 同時是專案的進度報告。接手時先讀這一節與下面的「更新進度」，各功能的行為寫在「主要功能」之後。
+改完程式後，請同時更新「更新進度」與對應的功能說明。
 
-## Principles
+## 原則
 
-- **Resident and lightweight**: Guard Center runs in the background all day and must not use many resources. Let Windows report changes instead of polling. If a regular check is needed, make its interval long. Measure idle CPU and memory before and after adding a feature.
-- **Keep the interface responsive**: hardware commands, closing processes and app scans run in the background.
-- **Report, do not change**: GPU Guard and Health Guard only read and notify. Features that change the system run only when the user turns them on.
-- **Git keeps the versions**: no v1/v2 copies or old exe files on the computer.
+- **常駐、輕量**：Guard Center 整天在背景執行，不能佔用太多資源。能由 Windows 通知的就不要輪詢；必須定時檢查時，間隔要拉長。加入新功能前後都要量閒置 CPU 與記憶體。
+- **不阻塞介面**：硬體命令、關閉程序、掃描 App 都在背景執行。
+- **只回報，不擅自修改**：GPU Guard 與 Health Guard 只讀取與提醒；會改動系統的功能，必須由使用者自己開啟。
+- **版本交給 Git**：不在本機另外保留 v1、v2 或舊的 exe。
 
-## Code map
+## 程式碼地圖
 
-Start: `src\App.xaml.cs` → `GuardCenterController` (creates all modules, the settings and the tray icon) → `MainWindow` (the interface).
+啟動流程：`src\App.xaml.cs` → `GuardCenterController`（建立所有模組、設定與系統匣）→ `MainWindow`（畫面）。
 
-| Location (under `src\`) | Contents |
+| 位置（`src\` 底下） | 內容 |
 | --- | --- |
-| `Shared\GUI.cs` | The controller, the tray menu and most pages, about 11,000 lines. `SelectModule` maps each page number to its page |
-| `Shared\GpuGuardUI.cs`, `HealthGuardUI.cs`, `LinkGuardUI.cs`, `DeviceGuardWindows.cs` | Pages and windows with their own file |
-| `Shared\Settings.cs` | Reads and writes all settings (`settings.ini`) |
-| `Shared\SystemEventSource.cs`, `RegistryKeyWatcher.cs` | Subscriptions to System log events and registry changes. Prefer these to polling in new features |
-| `Shared\MemoryTrimmer.cs`, `CrashGuard.cs`, `AppLog.cs` | Returning memory, restarting after a crash, the log |
-| `Shared\Applications\` | App catalog, identity and actions, shared by App Guard, Game Helper and Link Guard |
-| `Modules\<name>\` | The logic of each Guard, without its settings page |
-| `Modules\PowerGuard\PowerModeProfiles.cs`, `PowerModeRemote.cs` | Performance modes and the named pipe for `power-mode.ps1` |
-| `Tools\PortableLauncher\`, `Tools\UacGuardHost\` | The single-file launcher and the protected UAC Guard host |
-| `GuardCenter.Tests\` | A test program of its own, without a test framework |
+| `Shared\GUI.cs` | 控制器、系統匣選單與大部分頁面，約 11,000 行。`SelectModule` 決定每個頁面編號對應的畫面 |
+| `Shared\GpuGuardUI.cs`、`HealthGuardUI.cs`、`LinkGuardUI.cs`、`DeviceGuardWindows.cs` | 各自獨立的頁面與視窗 |
+| `Shared\Settings.cs` | 所有設定的讀寫（`settings.ini`） |
+| `Shared\SystemEventSource.cs`、`RegistryKeyWatcher.cs` | 訂閱系統記錄事件、登錄檔變更；新功能優先使用這兩個，不要自己輪詢 |
+| `Shared\MemoryTrimmer.cs`、`CrashGuard.cs`、`AppLog.cs` | 歸還記憶體、閃退後重新啟動、記錄檔 |
+| `Shared\Applications\` | App 清單、辨識與操作，App Guard、Game Helper 與 Link Guard 共用 |
+| `Modules\<名稱>\` | 每個 Guard 的邏輯，不含設定頁面 |
+| `Modules\PowerGuard\PowerModeProfiles.cs`、`PowerModeRemote.cs` | 性能模式與 `power-mode.ps1` 的 Named Pipe |
+| `Tools\PortableLauncher\`、`Tools\UacGuardHost\` | 單檔啟動器、UAC Guard 的受保護監護程式 |
+| `GuardCenter.Tests\` | 自製測試程式，不使用測試框架 |
 
-Live settings, the log and state files are in `%LOCALAPPDATA%\Guard Center\Portable\State\Shared`.
+執行中的設定、記錄檔與狀態在 `%LOCALAPPDATA%\Guard Center\Portable\State\Shared`。
 
-## Test and deploy
+## 測試與部署
 
 ```powershell
 dotnet build "src\GuardCenter.Tests\GuardCenter.Tests.csproj" -c Release
 & "src\GuardCenter.Tests\bin\Release\net10.0-windows\GuardCenter.Tests.exe"
 ```
 
-- Without an argument this runs the full suite in about 10 seconds. A name runs one part, such as `resident-cost-test` or `main-window-page-test`. `GuardCenter.Tests\Program.cs` has the full list.
-- `main-window-page-test` is not part of the full suite. Run it as well after changing page code.
-- Tests with `live` in the name, and `write-current`, read or change the real system and hardware. Run them only when needed.
-- `health-guard-page-snapshot <png>` and `gpu-guard-page-snapshot <png>` draw a page into an image for checking.
-- To deploy, run `build.bat --no-pause` after the tests pass, close the running Guard Center, and open the new `Guard Center.exe`.
-- When Guard Center restarts, Audio Guard may set the volume to 0, depending on its settings, and the performance mode returns to the default. Make sure that no sound is playing, and avoid needless restarts.
+- 不加參數是完整測試，約 10 秒。加上名稱只跑一部分，例如 `resident-cost-test`、`main-window-page-test`；完整清單在 `GuardCenter.Tests\Program.cs`。
+- `main-window-page-test` 不在完整測試內，修改頁面程式後要另外執行。
+- 名稱含 `live` 的測試與 `write-current` 會讀取或操作真正的系統與硬體，需要時才執行。
+- `health-guard-page-snapshot <png>` 與 `gpu-guard-page-snapshot <png>` 可以把頁面畫成圖片檢查。
+- 部署：測試通過後執行 `build.bat --no-pause`，關閉執行中的 Guard Center，再開啟新的 `Guard Center.exe`。
+- 重新啟動 Guard Center 時，Audio Guard 可能依設定把音量歸零，性能模式會回到開機預設。先確認沒有正在播放的聲音，並避免不必要的重新啟動。
 
-## Easy mistakes
+## 容易出錯的地方
 
-- Tests must not create the real `App`. It activates the running Guard Center, or starts every module.
-- After an `await`, page code must check that the same page is still open and the window is not closed, and must handle exceptions. An exception that leaves an `async void` method ends the program.
-- Some desktop apps give their child processes a private view of the registry and AppData. When deploying from such an app, start Guard Center through `explorer.exe`.
-- Keep the line endings and BOM of each file.
-- `AGENTS.md`, `settings.ini` and the exe are not in Git. This repository is public, so do not add personal data or passwords.
+- 測試不能建立真正的 `App`：它會叫出執行中的 Guard Center，或啟動所有模組。
+- 頁面程式在 `await` 之後，要先確認使用者還在同一頁、視窗還沒關閉，並處理例外；`async void` 漏掉的例外會讓整個程式結束。
+- 有些桌面 App 會讓子程序看到自己專用的登錄檔與 AppData。從這類 App 部署時，請透過 `explorer.exe` 啟動 Guard Center。
+- 修改檔案時保留原本的換行格式與 BOM。
+- `AGENTS.md`、`settings.ini` 與 exe 不放進 Git。這個 repo 是公開的，不要寫入個人資料或密碼。
 
-## Considered but not done
+## 評估過但沒有做
 
-- Closing the main window for real to save memory: 146 MB → 145 MB when measured, so it does not help.
-- Quick switching of the default audio device, and managing tray icons: dedicated tools exist, and there is no need at the moment.
+- 真的關閉主視窗來節省記憶體：實測 146 MB → 145 MB，沒有效果。
+- 快速切換預設音訊裝置、管理系統匣圖示：已有專門的工具，目前沒有需求。
 
 ---
 
-# Progress
+# 更新進度
 
 ## 2026-12-22
 
-**Resource use** (idle in the tray, main window not opened yet, measured on the development computer)
+**資源用量**（閒置在系統匣、尚未開過主視窗，於開發機實測）
 
-| | Before | After |
+| 項目 | 更新前 | 更新後 |
 | --- | --- | --- |
-| CPU (one core) | 2.62% | 0.24% |
-| Memory (private) | 173 MB | 24 MB |
+| CPU（單一核心） | 2.62% | 0.24% |
+| 記憶體（Private） | 173 MB | 24 MB |
 
-Checks at fixed intervals were replaced by notifications from Windows, and memory used by the startup scans is returned to the system.
+做法是把固定間隔的輪詢改成由 Windows 主動通知，並把啟動掃描用掉的記憶體還給系統。
 
-**Added**
+**新增**
 
-- GPU Guard: records NVIDIA driver resets and errors, and warns before virtual memory runs out.
-- Health Guard: lists problems that Windows writes only to the System log, including a computer that wakes as soon as it sleeps.
-- Power Guard performance modes and `power-mode.ps1`.
-- A brightness slider in the tray menu.
-- The gsudo installer is included in the single file, so setting up a new computer needs no network.
-- Automatic restart after a crash, and a log that is kept across versions.
+- GPU Guard：記錄 NVIDIA 驅動重置與錯誤，並在虛擬記憶體快用完時提醒。
+- Health Guard：列出只寫在系統記錄裡的問題，包括電腦剛睡著就被喚醒。
+- Power Guard 性能模式與 `power-mode.ps1`。
+- 系統匣的螢幕亮度滑桿。
+- 單檔版內建 gsudo 安裝檔，新電腦初始化不需要網路。
+- 閃退後自動重新啟動；記錄檔跨版本保留。
 
-**Fixed**
+**修正**
 
-- App Guard waits until an app has closed before it starts the app again. The window stays usable meanwhile, and Restart asks first.
-- The Codex mode of UAC Guard no longer starts PowerShell every five seconds, which used about 8% of a core.
-- A status query that times out after a UAC Guard action no longer ends the program.
-- Changing the authorization mode now says so when the old administrator session could not be ended.
-- Late results from VSR Guard or UAC Guard no longer replace the page or status line that is open now.
-- Display Guard retries short DDC/CI transmission errors and sends one command at a time to each monitor.
-- One folder without access no longer empties the whole app list.
-- Settings are written to a temporary file first, so an interrupted write cannot damage them.
+- App Guard 重新啟動 App 時，會等舊的程序關閉後才啟動新的；過程中視窗仍可操作，並會先要求確認。
+- UAC Guard 的 Codex 模式不再每 5 秒啟動一次 PowerShell（約占單一核心 8%）。
+- UAC Guard 操作後若狀態查詢逾時，不再造成整個程式結束。
+- 切換授權模式時，如果原本的管理員工作階段沒有終止，會明確告知。
+- VSR Guard 或 UAC Guard 的結果較晚回來時，不再蓋掉目前開啟的頁面或狀態列。
+- Display Guard 會重試短暫的 DDC/CI 傳輸錯誤，每台螢幕一次只送一個命令。
+- 一個無法存取的資料夾不再讓整個 App 清單變成空白。
+- 設定檔先寫入暫存檔再取代，避免寫到一半時損壞。
 
-**Other**
+**其他**
 
-- Moved from .NET 8 to .NET 10.
-- Removed 21 unused methods.
+- 從 .NET 8 升級到 .NET 10。
+- 移除 21 個沒有使用的方法。
 
-**Known limits**
+**已知限制**
 
-- After the main window has been opened, memory stays at about 96 MB. Closing the window instead of hiding it made almost no difference, so it is still hidden.
-- The slider mouse wheel test needs an uncovered test window. It fails while the Start menu is open.
+- 開過主視窗後，記憶體會停在約 96 MB。實測關閉視窗與隱藏視窗幾乎沒有差別，因此維持隱藏。
+- 滑桿的滑鼠滾輪測試需要測試視窗沒有被遮住；開始功能表開著時會失敗。
 
 ---
 
-# Main features
+# 主要功能
 
 ## Audio Guard
 
-Audio Guard manages Windows audio sessions and performs protective actions when audio devices change.
+Audio Guard 用來管理 Windows 音訊 Session，以及在音訊裝置切換時執行保護動作。
 
 ### App Mixer
 
-App Mixer lists the Core Audio sessions currently available.
+App Mixer 會列出目前存在的 Core Audio Session。
 
-For each application, you can:
+你可以針對不同應用程式：
 
-- Adjust its volume
-- Mute or unmute it
-- See which programs are currently using audio
+- 調整音量
+- 靜音 / 取消靜音
+- 查看目前正在使用音訊的程式
 
-If a program does not appear in the list, play audio from it once and then return to Audio Guard.
+如果某個程式沒有出現在列表中，先讓該程式播放一次音訊，再回到 Audio Guard。
 
-Guard Center updates audio sessions only when needed, avoiding unnecessary heavy operations while you simply browse the interface.
+Guard Center 只會在需要時更新音訊 Session，避免單純瀏覽介面時持續執行不必要的重型操作。
 
 ---
 
 ## Audio Zero Guard
 
-Audio Zero Guard protects you when the audio output device changes.
+Audio Zero Guard 是裝置切換保護功能。
 
-For example:
+例如：
 
-1. You are using headphones.
-2. The headphones are suddenly unplugged.
-3. Windows automatically switches to speakers.
-4. The new output device might retain the previous high volume.
-5. Audio Zero Guard detects the change in audio topology and immediately applies the configured protection.
+1. 原本使用耳機。
+2. 耳機突然拔除。
+3. Windows 自動切換到喇叭。
+4. 新的輸出裝置可能保留原本的高音量。
+5. Audio Zero Guard 偵測到音訊拓樸改變後，立即執行設定的保護。
 
-Available options:
+可選功能：
 
 ### Set mute
 
-Mute the current playback device after an audio device switch.
+音訊裝置切換後，將目前播放裝置設為靜音。
 
 ### Set volume to 0
 
-Set the playback device's master volume to `0` after an audio device switch.
+音訊裝置切換後，將播放裝置 Master Volume 設成 `0`。
 
 ### Zero audio when enabled
 
-Apply the currently configured protection once as soon as Audio Guard is enabled.
+開啟 Audio Guard 時立即執行一次目前設定的保護。
 
 ### React to property changes
 
-In addition to devices being added, removed, or switched, treat changes to driver or audio endpoint properties as events that require the protection to be reapplied.
+除了裝置增加、移除與切換之外，也將驅動程式或 Audio Endpoint 的屬性變化視為需要重新套用保護的事件。
 
 ### Safety check
 
-Windows reports device changes to Audio Guard immediately, so there is no constant polling. This setting is the interval of a backup check in case a notification is missed.
+裝置變化由 Windows 即時通知 Audio Guard，不需要持續輪詢。這裡設定的是通知遺漏時的備援檢查間隔。
 
-The unit is seconds.
+單位為秒。
 
 ### Retry delays
 
-Set additional check times after a device switch.
+設定裝置切換後的補充檢查時間。
 
-Some Windows audio drivers do not finish updating all their state immediately when a device switches, so Guard Center can apply the protection again later.
+部分 Windows 音訊驅動不會在裝置切換瞬間立即完成所有狀態更新，因此 Guard Center 可以稍後再次執行保護。
 
 ---
 
 # Device Guard
 
-Device Guard checks the state of Windows hardware and Plug and Play (PnP) devices.
+Device Guard 用來檢查 Windows 硬體與 PnP 裝置狀態。
 
-It has three parts:
+它分成三個部分：
 
-1. Currently detectable devices
-2. Core computer hardware
-3. Input device stack
-
----
-
-## Currently detectable devices
-
-Lists PnP devices that Windows can still recognize, such as:
-
-- Bluetooth adapters
-- USB cameras
-- USB audio devices
-- Other PnP devices that can be restarted
-
-Guard Center can restart a selected device to address cases where:
-
-- A device is unresponsive
-- A driver has a temporary problem
-- A USB device is not working properly
-- A Bluetooth, camera, or audio device needs to be reinitialized
+1. 目前可偵測裝置
+2. 電腦核心硬體
+3. 輸入裝置堆疊
 
 ---
 
-## Core computer hardware
+## 目前可偵測裝置
 
-Guard Center determines the computer's main hardware capabilities from the complete Windows device tree, including:
+列出 Windows 現在仍能辨識到的 PnP 裝置，例如：
+
+- Bluetooth Adapter
+- USB Camera
+- USB Audio
+- 其他可重新啟動的 PnP Device
+
+Guard Center 可以對指定裝置執行重新啟動，用來處理某些：
+
+- 裝置卡死
+- 驅動短暫異常
+- USB 裝置沒有正常工作
+- Bluetooth / Camera / Audio 裝置需要重新初始化
+
+的情況。
+
+---
+
+## 電腦核心硬體
+
+Guard Center 會從整個 Windows 裝置樹判斷主要硬體能力，例如：
 
 - Bluetooth
 - Graphics
@@ -274,10 +276,10 @@ Guard Center determines the computer's main hardware capabilities from the compl
 - Camera
 - USB
 
-It distinguishes states such as:
+並區分：
 
-- Healthy
-- Faulty
+- 正常
+- 異常
 - Disabled
 - Missing
 - Driver required
@@ -285,244 +287,266 @@ It distinguishes states such as:
 - Unsupported
 - Ambiguous identity
 
-Repair actions have risk levels:
+等狀態。
+
+修復操作具有風險等級：
 
 - Low
 - Medium
 - High
 - Critical
 
-Higher-risk repairs are not performed without explicit authorization.
+較高風險的修復不會在沒有明確授權的情況下直接執行。
 
-Some device repairs may require administrator privileges, a Windows restart, or a driver reinstall.
+部分裝置修復可能需要系統管理員權限、重新啟動 Windows，或重新安裝驅動程式。
 
 ---
 
-## Input device stack
+## 輸入裝置堆疊
 
-This area primarily checks specialized keyboard and mouse input stacks.
+這個區域主要用來檢查特殊 Keyboard / Mouse Input Stack。
 
-Current checks include:
+目前包含對：
 
 - Interception
-- HuaJuan compatibility layer
-- Windows input devices
-- Device namespace
+- HuaJuan 相容層
+- Windows Input Device
+- Device Namespace
 
-Guard Center tries to identify input devices by hardware identity instead of relying on Windows device numbers that may change when devices are reconnected.
+等項目的檢查。
+
+Guard Center 會盡量依照硬體身分辨識輸入裝置，而不是依賴可能隨重新插拔而改變的 Windows Device Number。
 
 ---
 
 # Keyboard Guard
 
-Keyboard Guard brings together several Windows keyboard features that are scattered across settings but often affect everyday use.
+Keyboard Guard 將幾個 Windows 中很分散、但經常影響實際使用體驗的鍵盤功能集中管理。
 
 ## Disable Shift + Space width toggle
 
-In Chinese input methods such as Microsoft Bopomofo, `Shift + Space` may toggle between:
+Microsoft 注音等中文輸入法中：
 
-- Full-width characters
-- Half-width characters
+`Shift + Space`
 
-Enabling this feature prevents that full-width/half-width toggle.
+可能會切換：
 
-Shift and Space still reach the active application normally; the keys themselves are not blocked.
+- 全形
+- 半形
 
-The Microsoft and ASUS Chinese input methods are supported. Windows tells Guard Center when the setting changes, and Guard Center changes it back. A backup check runs every 10 seconds.
+開啟此功能後，Guard Center 會阻止這個「全形 / 半形切換行為」。
 
-## Disable the five-Shift Sticky Keys shortcut
+Shift 與 Space 本身仍然會正常傳給目前程式，因此不會直接把這兩個按鍵封鎖。
 
-Disables the Windows shortcut:
+支援 Microsoft 與 ASUS 的中文輸入法。設定被改動時由 Windows 通知 Guard Center 改回來，另外每 10 秒備援檢查一次。
 
-**Press Shift five times → Sticky Keys**
+## 停用連按五次 Shift 啟動相黏鍵
 
-This does not disable Shift itself or affect:
+停用 Windows 的：
 
-- Shift + a letter
+**連續按五次 Shift → Sticky Keys**
+
+快捷鍵。
+
+這不會停用 Shift 本身，也不會影響：
+
+- Shift + 字母
 - Ctrl + Shift
-- Shift controls in games
+- 遊戲中的 Shift 操作
 
-Guard Center changes only the Sticky Keys shortcut behavior.
+Guard Center 只修改 Sticky Keys 的快捷鍵行為。
 
 ## Windows keyboard settings
 
-Open these Windows pages directly:
+可以直接開啟 Windows：
 
 - Typing Settings
 - Language Settings
 
-You do not need to find them in Windows Settings yourself.
+不用自己在 Windows Settings 裡尋找。
 
 ---
 
 # Game Helper
 
-Game Helper provides system features related to gaming controls.
+Game Helper 提供一些與遊戲操作相關的系統功能。
 
 ## Screen Crosshair
 
-Display an FPS crosshair in the center of the screen.
+可以在螢幕中央顯示 FPS 準心。
 
-The crosshair:
+Crosshair：
 
-- Stays on top
-- Has a transparent background
-- Lets mouse input pass through
-- Does not intercept mouse input in games
+- 永遠置頂
+- 背景透明
+- 滑鼠穿透
+- 不攔截遊戲滑鼠操作
 
-You can control it from the Guard Center main window or toggle it directly from the system tray:
+可以從 Guard Center 主介面控制，也可以直接從系統匣切換：
 
 `Screen crosshair: On / Off`
 
 ## Only show in selected apps
 
-You can limit the crosshair to appear **only while selected programs are in the foreground**.
+Crosshair 可以限制為：
 
-For example, if you add only:
+**只有指定程式位於前景時才顯示。**
+
+例如只加入：
 
 `game.exe`
 
-the crosshair will not appear on the desktop, in a browser, or in other programs.
+之後，在桌面、瀏覽器或其他程式中就不會出現 Crosshair。
 
 ## Keep Enhance pointer precision off
 
-The Windows setting **Enhance pointer precision** is Windows mouse acceleration.
+Windows 的：
 
-When this guard is enabled:
+**Enhance pointer precision**
 
-1. Guard Center immediately turns off Enhance pointer precision.
-2. It checks again every 30 seconds.
-3. If another program turns mouse acceleration back on, Guard Center turns it off again.
+就是 Windows Mouse Acceleration。
 
-This is a system-wide setting; it is not tied to a single game.
+開啟這個 Guard 後：
+
+1. Guard Center 會立即將 Enhance pointer precision 關閉。
+2. 之後每 30 秒重新檢查。
+3. 如果其他程式重新打開 Mouse Acceleration，Guard Center 會再次關閉。
+
+這是一個全域設定，不綁定單一遊戲。
 
 ---
 
 # Game Protection Settings
 
-Game Helper can create a protection profile for each game.
+Game Helper 可以針對個別遊戲建立 Protection Profile。
 
-Each app can be configured independently.
+每個 App 可以獨立設定。
 
-Current options include:
+目前包含：
 
 ### Windows Key Protection
 
-Block the Windows key while a game runs to prevent accidental switches to the desktop.
+遊戲執行時封鎖 Windows Key，避免誤觸跳回桌面。
 
 ### Right Ctrl + D
 
-Provide special Show Desktop behavior while gaming.
+提供遊戲期間的特殊 Show Desktop 行為。
 
 ### Input Method Protection
 
-Control Microsoft ENG / Windows input method behavior for games to prevent unexpected input method changes during play.
+針對遊戲控制 Microsoft ENG / Windows Input Method 行為，避免遊戲期間輸入法突然切換。
 
 ## Manage apps
 
-Game Helper's app management has two areas:
+Game Helper 的 App 管理分成：
 
 ### Protected apps
 
-Apps already added to Game Protection.
+已經加入 Game Protection 的 App。
 
 ### All apps
 
-Guard Center builds an application catalog from Windows installed programs, the Start Menu, and other sources.
+Guard Center 會從 Windows 已安裝程式、Start Menu 等來源建立 Application Catalog。
 
-Background loading starts only when you switch to All apps for the first time. Simply opening Game Helper does not scan the entire computer.
+第一次切換到 All apps 時才進行背景載入，不會因為單純開啟 Game Helper 就掃描整台電腦。
 
-After adding an app, you can configure its Game Protection options.
+新增 App 後，即可設定各項 Game Protection。
 
 ---
 
 # App Guard
 
-App Guard is Guard Center's application management hub.
+App Guard 是 Guard Center 的應用程式管理中心。
 
-It combines sources into an application catalog, including:
+它會整合不同來源建立 Application Catalog，例如：
 
 - Windows Registry
 - Start Menu
-- Installed apps
+- Installed Apps
 - Steam
 - Executable information
 
-Guard Center tries to merge records from different sources that refer to the same application instead of showing many duplicates.
+Guard Center 會盡量將實際上屬於同一個應用程式的不同來源資料合併，而不是直接顯示大量重複項目。
 
-## App information
+## App 資訊
 
-Expand an app to see information such as:
+展開 App 後，可以查看例如：
 
-- App name
+- App Name
 - Publisher
-- Executable path
-- Install location
+- Executable Path
+- Install Location
 - Source
-- Running state
+- Running State
 - Uninstall information
 
-## App actions
+## App 操作
 
-Depending on the information available for an app, you can:
+依照該 App 可以取得的資訊不同，可以執行：
 
-- Open, Run as admin
+- Open、Run as admin
 - Restart
 - Terminate
-- Location, Copy path
+- Location、Copy path
 - Modify/repair
 - Uninstall
 
 ### Restart
 
-Closes the app, waits until its process has ended, and starts it again.
+關閉該 App，等它的程序結束後再重新啟動。
 
-Unsaved work in the app is lost, so you are asked to confirm first.
+App 內未儲存的內容會遺失，因此執行前會要求確認。
 
 ### Terminate
 
-Only processes matching that executable path are terminated.
+只會針對符合該 Executable Path 的 Process 執行終止。
 
-You are asked to confirm again before the action runs.
+執行前會再次要求確認。
 
-Guard Center does not allow you to terminate Guard Center itself from App Guard.
+Guard Center 不允許從 App Guard 終止 Guard Center 自己。
 
 ### Uninstall
 
-If the Windows application catalog contains a valid uninstall command, App Guard can start that uninstall process.
+如果 Windows Application Catalog 中存在有效 Uninstall Command，就可以從 App Guard 啟動該解除安裝流程。
 
-You are also asked to confirm before it runs.
+執行前同樣會要求確認。
 
 ---
 
 # Explorer Integration
 
-App Guard can add an entry to the Windows Explorer context menu.
+App Guard 可以加入 Windows Explorer 右鍵選單。
 
-Enable **Shortcut right-click entry** to add a Guard Center entry for:
+開啟：
+
+**Shortcut right-click entry**
+
+後，Guard Center 會為：
 
 - `.exe`
 - `.lnk`
 
-You can then select a program in Explorer and send it to App Guard.
+加入 Guard Center 入口。
 
-Turning this option off removes the integration.
+之後可以直接在 Explorer 中選擇程式並交給 App Guard 處理。
+
+關閉後會移除這個整合。
 
 ---
 
 # Link Guard
 
-Link Guard creates launch and running-state relationships between applications.
+Link Guard 用來建立應用程式之間的啟動與存活關係。
 
-It is useful for two programs that should run together.
+適合兩個需要一起執行的程式。
 
-For example:
+例如：
 
 ```text
 Game.exe → Helper.exe
 ```
 
-When the game starts, the helper starts automatically.
+當 Game 啟動後，自動啟動 Helper。
 
 ## One-way
 
@@ -530,15 +554,15 @@ When the game starts, the helper starts automatically.
 A → B
 ```
 
-This means:
+意思是：
 
-> While A runs, B must run too.
+> A 執行時，B 必須一起執行。
 
-But:
+但是：
 
-> Running B alone does not start A.
+> 單獨執行 B 不會啟動 A。
 
-For example:
+例如：
 
 ```text
 Game.exe → MonitoringTool.exe
@@ -550,85 +574,89 @@ Game.exe → MonitoringTool.exe
 A ↔ B
 ```
 
-This is a two-way link.
+雙向連結。
 
-Starting either app automatically starts the other.
+啟動任何一邊，都會自動啟動另一邊。
 
-## Configure each rule independently
+## 每條 Rule 可獨立設定
 
-Each link rule can independently control:
+每個 Link Rule 可以獨立控制：
 
 - Enabled
 - One-way / Bidirectional
-- Whether to launch through gsudo
-- What happens to the linked app when the other exits
-- Whether to keep the linked app running
-- Launch delay
+- 是否透過 gsudo 啟動
+- Linked App 的結束行為
+- 是否持續維持 Linked App 執行
+- Launch Delay
 
-Different pairs of applications can therefore have entirely different behavior.
+因此不同應用程式組可以使用完全不同的行為。
 
 ## Manage linked apps
 
-Select **Manage apps** to access two tabs:
+選擇：
+
+**Manage apps**
+
+後有兩個頁籤：
 
 ### All apps
 
-Lists apps in the application catalog.
+列出 Application Catalog 中的 App。
 
-Select the trigger app, then choose the app to link to it.
+選擇 Trigger App 後，再選擇要和它連動的 App。
 
 ### Linked apps
 
-Shows existing link rules so you can inspect and change their relationships.
+顯示目前已經建立的 Link Rule，可以查看與修改現有關係。
 
 ---
 
 # Display Guard
 
-Display Guard controls supported physical monitors.
+Display Guard 用來控制支援的實體螢幕。
 
-Depending on the monitor and driver, Guard Center may use:
+依照顯示器與驅動程式能力不同，Guard Center 可能透過例如：
 
 - DDC/CI
 - WMI
 - Windows Display APIs
 
-to access hardware controls.
+取得硬體控制能力。
 
-Not every monitor supports every feature.
+並不是所有顯示器都支援所有功能。
 
 ## Brightness
 
-If a monitor supports hardware brightness, you can adjust it directly from Guard Center.
+如果螢幕支援 Hardware Brightness，可以直接從 Guard Center 調整亮度。
 
-Available controls:
+支援：
 
 - Slider
 - `+`
 - `−`
 
-The buttons adjust brightness in 1% increments.
+按鈕可以以 1% 為單位調整。
 
 ## Contrast
 
-If a monitor exposes contrast control, you can also adjust it from Guard Center.
+如果顯示器提供 Contrast Control，也可以從 Guard Center 調整。
 
-The option is not forced onto monitors that do not expose contrast control.
+沒有提供 Contrast Control 的螢幕不會強行顯示這項功能。
 
 # Multi-monitor Sync
 
-If you have multiple supported monitors, you can use:
+如果同時有多台支援的螢幕，可以使用：
 
 - Sync Brightness
 - Sync Contrast
 
-to adjust all monitors that support the selected feature at once.
+一次調整所有支援該功能的螢幕。
 
-Unsupported monitors are skipped.
+不支援的顯示器會被跳過。
 
 # Display Modes
 
-Display Guard includes:
+Display Guard 內建：
 
 - Standard
 - Reading
@@ -638,224 +666,307 @@ Display Guard includes:
 - Custom
 - Live
 
-Profiles are saved for each physical display.
+Profile 會依照每台實體 Display 儲存。
 
-In a multi-monitor setup, each monitor can therefore have its own brightness and contrast values.
+因此多螢幕系統中，每台螢幕可以保存不同的 Brightness / Contrast。
 
-If a monitor in a profile is currently disconnected, applying the profile skips it without preventing other monitors from being updated.
+如果某個 Profile 中的螢幕目前沒有連線，套用 Profile 時會直接跳過，不會因此阻止其他螢幕套用。
 
 ## Live Mode
 
-Live Mode saves the actual adjustments you make.
+Live Mode 會保存目前實際調整。
 
-It is useful when you want to use Guard Center directly as a monitor hardware control panel.
+適合直接將 Guard Center 當作螢幕硬體控制面板使用。
 
 ## Custom Mode
 
-Save the current state of all supported monitors as your own Custom Profile.
+可以把目前所有支援螢幕的狀態保存成自己的 Custom Profile。
 
-## Notes on monitor control
+## 顯示器控制注意事項
 
-A physical monitor is not an ordinary value in memory.
+實體顯示器不是記憶體中的普通數值。
 
-DDC/WMI commands can take tens to hundreds of milliseconds to finish. Guard Center therefore:
+DDC / WMI Command 可能需要數十到數百毫秒才會真正完成，因此 Guard Center 會：
 
-- Runs hardware operations in sequence
-- Avoids generating large numbers of hardware commands while a slider is dragged
-- Prevents an older hardware readback from overwriting a value the user just set
+- 將硬體操作序列化
+- 避免 Slider 拖曳產生大量硬體 Command
+- 防止舊的 Hardware Readback 覆蓋使用者剛設定的新值
 
-If a monitor has just:
+如果顯示器剛：
 
-- Turned on
-- Resumed from sleep
-- Been disconnected and reconnected
-- Changed display configuration
+- 開機
+- 睡眠恢復
+- 重新插拔
+- 切換 Display Configuration
 
-you can use Refresh to detect it again.
+可以使用 Refresh 重新偵測。
 
 ---
 
 # Power Guard
 
-Power Guard temporarily prevents Windows from sleeping automatically due to inactivity.
+Power Guard 用來暫時阻止 Windows 因為閒置而自動睡眠。
 
-It uses the Windows Power Request API.
+它使用 Windows Power Request API。
 
-**Keep awake does not change the Windows power plan. The performance modes copy the original plan into separate Guard Center plans, and the original is kept so that you can restore it.**
+**「暫時保持清醒」不會修改 Windows 電源配置；新的「性能模式」則會複製原生配置，建立 Guard Center 專用電源計畫，保留 Windows 原本的配置供還原。**
 
-## Performance modes
+## 性能模式（Performance Modes）
 
-Each mode has recommended settings that you can also customize:
+三種模式皆支援「系統推薦」與個別自訂：
 
-| Mode | Display off | Sleep when idle | Hibernate | CPU / GPU |
+| 模式 | 顯示器關閉 | 閒置睡眠 | 休眠 | CPU / GPU |
 | --- | --- | --- | --- | --- |
-| Always-on Server | 3 minutes | Never | Never | Dynamic power saving, full computing power under load |
-| Balanced | 10 minutes | 60 minutes | From the original plan | Normal dynamic management |
-| Performance | 15 minutes | 60 minutes | From the original plan | EPP prefers performance; maximum CPU state stays at 100% |
+| Always-on Server | 3 分鐘 | 永不 | 永不 | 動態省電，負載時維持完整運算能力 |
+| 平衡模式 | 10 分鐘 | 60 分鐘 | 繼承原 Windows 設定 | 正常動態管理 |
+| 效能模式 | 15 分鐘 | 60 分鐘 | 繼承原 Windows 設定 | EPP 偏效能，CPU 最高狀態仍為 100% |
 
-The modes are off until you apply one for the first time. You can choose a default mode, which is applied again each time Guard Center starts.
+新功能預設未啟用，直到使用者首次按「套用模式」才建立獨立電源計畫。
+可以設定開機時的預設模式；Guard Center 在已啟用設定下啟動時重新套用預設模式。
+若要遠端持續使用 OpenChatX，離家前請先選 Always-on Server，並將它設成需要的開機預設。
 
-- For hibernate, minimum CPU state, EPP, and PCIe ASPM, `-1` means the value of the original plan.
-- Only the plugged-in (AC) settings are changed. Battery (DC) settings stay as they were, and Modern Standby may add its own limits.
-- Guard Center never switches modes on its own because of a running job.
+每個模式可調整螢幕關閉、睡眠、休眠、CPU 最低／最高狀態、EPP、PCIe ASPM。
+- 休眠、CPU 最低狀態、EPP、PCIe ASPM 填 `-1` 表示繼承原始配置。
+- GPU 會依 Windows／顯卡驅動自行調整功耗，不會刻意鎖低效能。
+- 修改的是「接電 AC」配置；筆電使用電池 DC 的設定保留來源配置，且 Modern Standby 可能有額外限制。
+- 原 Windows 配置不會被覆蓋，使用「還原原本 Windows 電源計畫」可以重新啟用它。
+- 系統不會因為訓練工作自動切換性能模式。
 
-### Command line
+### 遠端命令介面
 
-Guard Center must be running, because `power-mode.ps1` controls it through a named pipe:
+Guard Center 必須保持執行中（可縮到系統匣），才能透過 Named Pipe 控制。
+`power-mode.ps1` 是同步的 CLI，用於 OpenChatX、Codex 與終端機：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" status
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" set server
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" default server
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" set balanced
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" set performance
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" restore
 ```
 
-`set` also accepts `balanced` and `performance`. `restore` returns to the original Windows power plan.
+打包版的 Guard Center.exe 也接受 `--power-mode status`、`--power-mode set server` 等命令，
+但由於它是 GUI 程式且可攜 launcher 會另外啟動子程序，**需同步回應時建議使用 power-mode.ps1**。
 
-### Scripts and AI agents
+### 由 LLM / Agent 管理工作期間的模式
 
-1. Before a long job, save `Mode` from `status` (not the default mode), then run `set server`.
-2. When all work has really ended, return to the saved mode. Use `restore` if it was `windows`.
-3. If other work may still be running, stay in Server mode. Do not change the default mode for a temporary job.
+Guard Center **只提供三種性能模式**。不追蹤訓練 PID、不依賴 CPU / GPU 使用率、不判斷 MCP 是否「正在做事」，也不使用專用的工作啟動器。
 
-## Keep awake
+- Agent 開始任何需要這台電腦持續運作的工作前，先呼叫 `status` 保存 **當前模式**（不是啟動預設），然後 `set server`。
+- 工作完成且確定沒有其他仍需要保持清醒的工作後，才恢復原模式：
+  - 原本 `server` → 繼續維持 `server`。
+  - 原本 `balanced` → `set balanced`。
+  - 原本 `performance` → `set performance`。
+  - 原本沒有啟用 Guard Center 模式（`windows`） → `restore` 還原 Windows 原電源計畫。
+- 例外處理可以用腳本的 `try / finally`；但工作異常中斷、Agent 斷線、仍有 Durable Job 或多個 Agent 同時工作時，**不確定就保持 Server 模式**，避免遠端失聯。
+- 任務完成必須指真實工作完成。ChatGPT 回覆、MCP 呼叫結束、啟動器程序退出，**不一定等於**背景訓練或其他子工作已完成。
+- 多個 Agent 同時工作時，由任務發動方協調恢復時機；不可由其中一個 Agent 提前切回平衡模式。
+- 開機預設（`default`）是獨立設定，Agent 不要因為臨時工作修改它。
+- 遠端人在外面時，必須在離開前就進入 Server 模式，否則電腦可能睡眠後無法接收新的 Agent 指令。
 
-After you turn on **Keep awake**, Windows will not automatically enter sleep because of the idle timer.
+### 單一腳本的例外還原範例
 
-You can still manually:
+以下 PowerShell 範例會保存**實際當前模式**、切換 Server、執行工作，並在成功或例外後恢復。這適合由同一個腳本全程等待工作完成的情況；**不可**在子工作仍於背景執行時提前還原。
+
+```powershell
+$cli = 'C:\D\Guard Center\power-mode.ps1'
+$previous = (powershell -NoProfile -ExecutionPolicy Bypass -File $cli status | ConvertFrom-Json).Mode
+$entered = $false
+try {
+    $server = powershell -NoProfile -ExecutionPolicy Bypass -File $cli set server | ConvertFrom-Json
+    if (-not $server.Success) { throw 'Cannot enter Server mode' }
+    $entered = $true
+
+    python train.py
+    if ($LASTEXITCODE -ne 0) { throw 'Training failed' }
+}
+finally {
+    if ($entered) {
+        # 只在所有需要此電腦保持清醒的工作都已結束，而且沒有其他 Agent 工作時還原。
+        $target = if ($previous -eq 'windows') { 'restore' } else { 'set' }
+        if ($target -eq 'restore') {
+            powershell -NoProfile -ExecutionPolicy Bypass -File $cli restore
+        } else {
+            powershell -NoProfile -ExecutionPolicy Bypass -File $cli set $previous
+        }
+    }
+}
+```
+
+若 Agent 本身被意外終止，`finally` 不保證執行；此時維持 Server 是安全優先選擇，恢復模式可在重新連線後依已保存的初始模式處理。
+
+Power Guard 原本的「暫時保持清醒」功能仍可手動使用；它與性能模式彼此獨立。
+
+OpenChatX 已建立一條 Always 類型的 Agent Rule：`guard-center-agent-work-modes`，
+提醒代理在工作前後使用上述步驟。其他不使用 OpenChatX 規則的 Agent，需要套用同一份規範。
+
+技術參考：[Windows powercfg](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/powercfg-command-line-options) 與 [Power Request](https://learn.microsoft.com/en-us/windows/win32/power/power-requests)。
+
+## 舊有的暫時保持清醒功能
+
+## 保持清醒
+
+開啟：
+
+**保持清醒**
+
+後，Windows 不會因為 Idle Timer 而自動進入 Sleep。
+
+手動：
 
 - Sleep
-- Shut down
+- Shutdown
 - Restart
 
-## Keep display on
+仍然可以正常使用。
 
-You can also turn on **Keep display on**. Then:
+## 螢幕恆亮
 
-- The system stays awake
-- The display stays on
+可以額外開啟：
 
-If you turn this option off:
+**螢幕恆亮**
 
-- The system still stays awake
-- The display turns off according to the normal Windows settings
+此時：
 
-# Duration
+- 系統保持清醒
+- Display 也保持開啟
 
-You can set how long Power Guard remains active.
+如果關閉這個選項：
 
-Options include a fixed duration and:
+- 系統仍然保持清醒
+- 螢幕則照原本 Windows 設定自動熄滅
+
+# 保持時間
+
+可以設定 Power Guard 的有效時間。
+
+包含有限時間以及：
 
 ### Until Manual
 
-Power Guard stays active until you turn it off yourself.
+Power Guard 一直保持作用，直到使用者自己關閉。
 
 ### Custom
 
-Set a custom duration from **1 minute to 30 days**.
+自訂：
 
-## Countdown timeline
+**1 分鐘 ～ 30 天**
 
-Fixed-duration modes show the remaining time.
+## 倒數時間軸
 
-You can drag the timeline to change the remaining time directly.
+有限時間模式下會顯示剩餘時間。
 
-Changing the duration restarts the countdown from the current time.
+可以直接拖動 Timeline 修改剩餘時間。
 
-## Power Guard limitations
+變更 Duration 時，倒數會從目前時間重新開始。
 
-Power Guard uses a standard Windows Power Request.
+## Power Guard 限制
 
-Its actual effect may still be influenced by:
+Power Guard 使用標準 Windows Power Request。
 
-- Windows policy
+實際效果仍可能受到：
+
+- Windows Policy
 - Modern Standby
-- Battery policy
-- Lock screen
-- OEM power management
+- Battery Policy
+- Lock Screen
+- OEM Power Management
+
+影響。
 
 ---
 
 # VSR Guard
 
-VSR Guard configures **NVIDIA RTX Video Super Resolution**.
+VSR Guard 用來設定：
 
-It currently focuses on Google Chrome.
+**NVIDIA RTX Video Super Resolution**
 
-## Requirements
+目前主要針對 Google Chrome。
 
-Full VSR functionality requires:
+## 必要條件
 
-- An NVIDIA RTX GPU
-- A working NVIDIA driver
+完整 VSR 功能需要：
+
+- NVIDIA RTX GPU
+- 正常 NVIDIA Driver
 - Google Chrome
-- Chrome graphics acceleration
-- Windows assigning Chrome to the high-performance GPU
-- NVIDIA RTX Video Super Resolution enabled
+- Chrome Graphics Acceleration
+- Windows 將 Chrome 指派給 High Performance GPU
+- NVIDIA RTX Video Super Resolution 開啟
 
-Guard Center checks each requirement.
+Guard Center 會逐項檢查。
 
 ## Readiness
 
-VSR Guard shows:
+VSR Guard 會顯示：
 
 ### NVIDIA RTX GPU
 
-Checks:
+確認：
 
-- Whether an NVIDIA GPU is present
-- Whether it is a GPU that supports RTX VSR
-- Whether the driver is working
+- NVIDIA GPU 是否存在
+- 是否屬於支援 RTX VSR 的 GPU
+- Driver 是否正常
 
 ### Google Chrome
 
-Checks:
+確認：
 
-- Whether Chrome is installed
-- Chrome version
-- Chrome executable path
+- Chrome 是否存在
+- Chrome Version
+- Chrome Executable Path
 
 ### Power source
 
-When a notebook runs on battery power, the browser may favor lower-power processing.
+Notebook 使用 Battery Power 時，瀏覽器可能優先採用低功耗處理方式。
 
-AC power is therefore recommended when you need RTX video enhancement.
+因此建議需要 RTX Video Enhancement 時使用 AC Power。
 
 ## Required Settings
 
-Guard Center checks the following in order:
+Guard Center 依序檢查：
 
 ### 1. Chrome High performance GPU
 
-Checks whether Windows Graphics Preference assigns Chrome to the high-performance GPU.
+確認 Windows Graphics Preference 是否將 Chrome 指派給 High Performance GPU。
 
-This setting is especially important on Optimus notebooks.
+Optimus Notebook 特別需要注意這個設定。
 
 ### 2. Chrome graphics acceleration
 
-Checks whether **Use graphics acceleration when available** is enabled in Chrome.
+確認 Chrome：
 
-Changing this setting usually requires restarting Chrome.
+**Use graphics acceleration when available**
+
+已開啟。
+
+修改這個設定後通常需要重新啟動 Chrome。
 
 ### 3. NVIDIA RTX Video Super Resolution
 
-Checks whether the VSR flag is enabled in the NVIDIA display driver.
+確認 NVIDIA Display Driver 中的 VSR Flag 是否已啟用。
 
 ## Set up all
 
-If the hardware requirements are met, select **Set up all** to have Guard Center complete the settings it can change automatically.
+如果硬體條件符合，可以使用：
 
-Some actions may require:
+**Set up all**
 
-- Closing Chrome
-- Administrator privileges
-- Restarting Chrome
+讓 Guard Center 協助完成可自動完成的設定。
+
+部分操作可能需要：
+
+- 關閉 Chrome
+- 系統管理員權限
+- 重新啟動 Chrome
 
 ## NVIDIA Control Panel
 
-VSR Guard can also open NVIDIA Control Panel directly.
+VSR Guard 也可以直接開啟 NVIDIA Control Panel。
 
-There you can manage NVIDIA's native settings, including:
+可進一步管理：
 
 - Super Resolution
 - Quality
@@ -863,279 +974,309 @@ There you can manage NVIDIA's native settings, including:
 - Deinterlacing
 - Inverse Telecine
 
+等 NVIDIA 原生設定。
+
 ---
 
 # GPU Guard
 
-GPU Guard records NVIDIA display driver resets and errors, and warns before memory runs out.
+GPU Guard 記錄 NVIDIA 顯示卡驅動的重置與錯誤，並在記憶體快用完時提醒。
 
-- **Driver events**: reads the Windows System log for the last 60 days and groups events that belong to the same incident. A driver reset (TDR) is marked separately from other driver errors.
-- **Details of a new incident**: the foreground app, recently used apps, VRAM, temperature, power, virtual memory use, and the programs using the most VRAM. These are saved in `Shared\gpu-incidents.json`. Incidents from before GPU Guard was running have only the event text.
-- **Notifications**: one notification per incident, and another only if an error turns into a reset.
-- **Virtual memory warning**: warns when committed memory stays at 95% of the limit. On by default.
-- **VRAM warning**: warns when VRAM stays at 95%. Off by default, because games and training often fill VRAM on purpose.
+- **驅動事件**：讀取 Windows 系統事件記錄最近 60 天的內容，把同一次事故的事件合併；驅動重置（TDR）與其他驅動錯誤分開標示。
+- **新事故的現場資料**：前景程式、稍早使用的程式、VRAM、溫度、功耗、虛擬記憶體用量，以及 VRAM 用量最高的程式，存於 `Shared\gpu-incidents.json`。GPU Guard 開始執行前的事故只有事件文字。
+- **通知**：同一次事故只通知一次；如果錯誤後來變成重置，會再通知一次。
+- **虛擬記憶體警告**：認可用量持續達到上限的 95% 時提醒，預設開啟。
+- **顯示卡記憶體警告**：VRAM 持續達到 95% 時提醒。遊戲和訓練常會刻意用滿，預設關閉。
 
-GPU Guard only records and warns. It does not change driver settings or repair the driver.
-VRAM use per program comes from the Windows `Local Usage` counter, because the per-program `Dedicated Usage` counter can [report incorrect values](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/gpu-process-memory-counters-report-wrong-value).
+GPU Guard 只負責記錄與提醒，不會修改驅動設定，也不會修復驅動。
+各程式的 VRAM 用量取自 Windows 的 `Local Usage` 計數器，因為 `Dedicated Usage` 的各程式數值[可能不正確](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/gpu-process-memory-counters-report-wrong-value)。
 
 ---
 
 # Health Guard
 
-Windows writes many problems only to the System log, where nobody sees them. Health Guard lists them in plain words and notifies you when a serious one happens.
+Windows 會把許多問題只寫進系統記錄，平常不會有人看到。Health Guard 用白話列出這些問題，發生嚴重問題時主動通知。
 
-- **Problems from the last 60 days**: unexpected restarts and blue screens, hardware errors, disk errors, network port exhaustion, sleep that ends at once, low virtual memory, deleted restore points, device memory access errors, and processor speed limits set by the firmware.
-- **Notifications**: only for restarts, hardware, disk, port and sleep problems, and at most once every 12 hours for each kind. A crash that happened while Guard Center was not running is reported at the next start.
-- **Network ports**: when Windows reports that no port is available, Health Guard records how many ports are in use and which programs use the most. It notifies you only when at least half of the ports are in use.
-- **Sleep**: lists each time the computer woke within two minutes, with the device or program that woke it. It notifies you at the third time within a day, because the computer then never really sleeps. Waking it with the power button does not count.
-- **No polling**: Windows calls Guard Center when a matching event is written. Nothing runs in between.
+- **近 60 天的問題**：不正常重新啟動與藍畫面、硬體錯誤、磁碟錯誤、網路連接埠不足、剛睡著就被喚醒、虛擬記憶體不足、還原點被刪除、裝置記憶體存取錯誤，以及韌體造成的處理器降速。
+- **通知**：只通知重新啟動、硬體、磁碟、連接埠與睡眠問題，同一種問題 12 小時內最多一次。Guard Center 沒有執行時發生的當機，會在下次啟動時通知。
+- **網路連接埠**：Windows 回報連接埠不足時，記下當時的用量與用量最多的程式；用量達到一半以上才通知。
+- **睡眠**：列出電腦睡不到兩分鐘就醒來的紀錄，以及喚醒它的裝置或程式。一天內第三次才通知，因為這代表電腦一直沒有真的睡著；自己按電源鍵喚醒不計入。
+- **不輪詢**：有符合的事件時由 Windows 主動通知，其餘時間不執行任何工作。
 
-Health Guard only reads and reports. It does not repair anything. The last time it ran and the port readings are saved in `Shared\health-guard.json`.
+Health Guard 只負責讀取與回報，不會修復任何東西。上次執行時間與連接埠用量存於 `Shared\health-guard.json`。
 
 ---
 
 # UAC Guard
 
-UAC Guard has the highest level of privilege among Guard Center's features and should be understood before use.
+UAC Guard 是 Guard Center 中權限最高、也最需要理解後再使用的功能。
 
-It is mainly intended for users of the **OpenAI Codex Windows App**. It lets Codex run administrator commands through a controlled `gsudo` session when needed, instead of repeatedly showing Windows UAC prompts.
+它主要提供給使用 **OpenAI Codex Windows App** 的使用者，讓 Codex 在需要執行系統管理員命令時，可以透過受控制的 `gsudo` Session 執行，而不是反覆跳出 Windows UAC。
 
-**The ChatGPT / Codex GUI itself continues to run with standard user privileges.**
+**ChatGPT / Codex GUI 本身仍然以一般使用者權限執行。**
 
-UAC Guard does not disable Windows UAC.
+UAC Guard 不會關閉 Windows UAC。
 
-# UAC Guard components
+# UAC Guard 組成
 
-UAC Guard checks:
+UAC Guard 會檢查：
 
-- OpenAI.Codex AppX package
+- OpenAI.Codex AppX Package
 - gsudo
 - Guard Center UAC Host
-- Windows scheduled task
-- Protected Host in Program Files
-- ACLs
-- Current gsudo session
+- Windows Scheduled Task
+- Program Files 中的 Protected Host
+- ACL
+- 目前 gsudo Session
 
-## One-click setup and repair
+## 新電腦一鍵初始化／修復
 
-When using UAC Guard for the first time, select **一鍵初始化這台電腦** (set up this computer). On a computer that is already set up, the button is **一鍵檢查／修復** (check and repair).
+第一次使用 UAC Guard 時：
 
-The single-file version includes the .NET runtime and the official gsudo 2.6.1 x64 installer, so you do not need WinGet or a separate gsudo download.
+選擇：
 
-Guard Center checks the SHA-256 of the included installer, installs gsudo, creates the protected host, its file permissions and the authorization task, then starts the selected mode and checks that it works.
+**一鍵初始化這台電腦**（已設定的電腦顯示「一鍵檢查／修復」）
 
-On a new computer, copy `Guard Center.exe` and run the setup once. The Codex desktop app must already be installed; if it is closed, authorization starts when it opens.
+完整單檔可攜版已內建 .NET 執行環境與官方 gsudo 2.6.1 x64 安裝檔，不必先安裝 WinGet、更新套件來源或另外下載 gsudo。
 
-This step asks for Windows UAC authorization once.
+Guard Center 會驗證內建安裝檔的 SHA-256，安裝 gsudo、建立受保護的監護程式、設定檔案權限及自動授權排程，然後啟用所選模式並驗證授權是否生效。管理操作中的「初始化並建立 gsudo」也使用同一流程。
 
-# Authorization modes
+換電腦時只需帶走 `Guard Center.exe`，並在新電腦初始化一次。這些 Windows 本機元件無法隨舊電腦的 exe 自動搬移。Codex 桌面版需先安裝；如果已安裝但尚未開啟，初始化後會等待 Codex 啟動並自動授權。
 
-There are currently two modes.
+這個步驟會要求一次 Windows UAC 授權。
 
-## Codex process lifecycle
+# 授權模式
 
-**Recommended mode.**
+目前有兩種模式。
 
-Guard Center detects the PID of the `Codex app-server`.
+## Codex 行程週期
 
-Authorization is limited to:
+**建議模式。**
 
-- That Codex process
-- Child processes it creates
+Guard Center 偵測：
 
-When Codex exits, the authorized session is revoked.
+`Codex app-server`
 
-The next time Codex starts, Guard Center binds authorization to its new PID.
+的 PID。
 
-It looks again only when a Codex or ChatGPT process starts or ends. A failed authorization is retried after 10 seconds and then less often, up to every five minutes.
+授權只提供給：
 
-This mode provides stronger isolation.
+- 該 Codex Process
+- 它建立的 Child Processes
 
-## Guard Center lifecycle
+Codex 結束後，授權 Session 會被撤銷。
 
-High-risk mode.
+下一次 Codex 啟動後，Guard Center 會重新綁定新的 PID。
 
-Guard Center creates a gsudo session while it is open.
+只有在 Codex 或 ChatGPT 的程序啟動或結束時才會重新偵測。授權失敗時 10 秒後重試，之後逐漸拉長到最多 5 分鐘一次。
 
-The session is revoked only when **Guard Center fully exits**.
+這是隔離程度較高的模式。
 
-This means authorization does not need to be recreated if Codex restarts.
+## Guard Center 生命週期
 
-The trade-off is:
+高風險模式。
 
-> During that time, other programs run by the same Windows user may also be able to use the current gsudo cache.
+Guard Center 開啟後建立 gsudo Session。
 
-Use this mode only when your workflow requires it.
+直到：
 
-## Redetect/authorize now
+**Guard Center 完全退出**
 
-Manually recreate the authorization session for the selected mode.
+才撤銷。
 
-## Terminate session now
+這樣即使 Codex 本身重新啟動，也不需要重新建立授權。
 
-Immediately run:
+代價是：
+
+> 在這段期間，同一個 Windows 使用者執行的其他程式也可能利用目前的 gsudo Cache。
+
+只有確實需要這種工作流程時才建議使用。
+
+## 立即重新偵測／授權
+
+手動重新建立目前選擇的授權 Session。
+
+## 立即終止工作階段
+
+立即執行：
 
 ```text
 gsudo -k
 ```
 
-This revokes the current administrator session without closing Guard Center.
+撤銷目前 Administrator Session。
 
-## Inspect the actual setup
+不需要關閉 Guard Center。
 
-UAC Guard provides shortcuts to:
+## 檢查實際設定
 
-### Task Scheduler
+UAC Guard 提供：
 
-Open Windows Task Scheduler directly.
+### 工作排程器
 
-### Protected directory
+直接打開 Windows Task Scheduler。
 
-Inspect the UAC Guard Host installed in Program Files directly.
+### 受保護目錄
 
-The authorization mechanism therefore does not depend on invisible background state.
+直接查看安裝在 Program Files 中的 UAC Guard Host。
 
-## Uninstall UAC Guard
+因此 UAC Guard 的授權機制不需要依賴不可見的背景狀態。
 
-This removes only:
+## 解除安裝 UAC Guard
 
-- The UAC Guard scheduled task
-- The Protected Host
-- UAC Guard automatic authorization components
-- Files left by older versions of the Codex Administrator Launcher
+只會移除：
 
-It does not delete:
+- UAC Guard Scheduled Task
+- Protected Host
+- UAC Guard 自動授權元件
+- 舊版 Codex Administrator Launcher 遺留檔案
+
+不會刪除：
 
 - Codex
 - ChatGPT
-- Conversations
-- Other Guard Center settings
+- 對話
+- Guard Center 其他設定
 
-It also does not change Windows UAC policy.
+也不會修改 Windows UAC Policy。
 
 ---
 
-# System tray
+# 系統匣
 
-Guard Center creates a system tray icon when it starts.
+Guard Center 啟動後會建立 System Tray Icon。
 
-The tray provides quick access to:
+系統匣可以快速操作：
 
 - Open Guard Center
-- Power Guard: open the page, keep awake, keep display on, duration
+- Power Guard：開啟頁面、保持清醒、螢幕恆亮、保持時間
 - Screen crosshair
-- Brightness slider for all supported monitors
+- 螢幕亮度滑桿：一次調整所有支援的螢幕
 - Exit
 
-Double-click the tray icon to reopen the main window.
+雙擊 Tray Icon 可以重新打開主視窗。
 
 ---
 
-# Launch at Windows startup
+# Windows 開機啟動
 
-Under **Settings → Startup**, enable **Launch at Windows startup**.
+在：
 
-After you sign in to Windows, Guard Center will:
+**Settings → Startup**
 
-1. Start automatically
-2. Minimize to the system tray
+可以開啟：
 
-It will not keep the main window on the desktop.
+**Launch at Windows startup**
+
+登入 Windows 後 Guard Center 會：
+
+1. 自動啟動
+2. 縮到 System Tray
+
+不會強制把主視窗留在桌面上。
 
 ---
 
 # Application Icon
 
-You can change the Guard Center icon in Settings.
+Settings 中可以更換 Guard Center 圖示。
 
-Supported formats:
+支援：
 
 - PNG
 - JPG / JPEG
 - BMP
 - ICO
 
-The custom icon is used for:
+自訂圖示會套用到：
 
-- Guard Center window
+- Guard Center Window
 - Taskbar
-- System tray
-- Startup shortcut
+- System Tray
+- Startup Shortcut
 - Explorer Integration
 - App Guard
 
-Select **Reset to default** to restore the built-in icon.
+選擇：
+
+**Reset to default**
+
+即可恢復內建圖示。
 
 ---
 
-# Interface controls
+# 介面操作
 
-Use the left sidebar to switch modules.
+左側 Sidebar 可以切換各個 Module。
 
-Drag modules to reorder them; the order is saved automatically.
+Module 順序可以拖曳調整，設定會自動保存。
 
-Guard Center also supports UI scaling.
+Guard Center 也支援 UI Scale。
 
-Use `Ctrl + Mouse Wheel` to adjust the interface scale.
+可以使用：
 
-The current range is:
+`Ctrl + Mouse Wheel`
+
+調整介面比例。
+
+目前允許範圍：
 
 ```text
-85% to 135%
+85% ～ 135%
 ```
 
 ---
 
-# Saving settings
+# 設定保存
 
-Guard Center automatically saves user settings, including:
+Guard Center 會自動保存使用者設定，包括：
 
 - Audio Guard
 - Game Helper
 - App Protection
-- Link Guard rules
-- Display profiles
+- Link Guard Rules
+- Display Profiles
 - Power Guard
-- UAC Guard mode
-- Sidebar order
-- UI scale
-- Custom icon
+- UAC Guard Mode
+- Sidebar Order
+- UI Scale
+- Custom Icon
 
-You do not need to configure them again after closing and restarting normally.
-
----
-
-## Log and crash recovery
-
-The log is `Shared\Guard Center.log`, next to `settings.ini`, and is kept when the exe is updated. At 2 MB it becomes `Guard Center.previous.log`, and repeated messages are counted instead of written every time.
-
-A display driver reset can make Windows report that desktop composition is unavailable. Guard Center keeps running when this happens.
-After any other unhandled .NET exception, it writes the details to the log and restarts itself in the tray, at most 3 times in 10 minutes. Crashes inside native code are not covered.
+因此正常關閉並重新啟動後，不需要重新設定。
 
 ---
 
-# System requirements
+## 記錄檔與閃退處理
 
-## Operating system
+記錄檔是 `Shared\Guard Center.log`，和 `settings.ini` 放在一起，更新 exe 後仍會保留。滿 2 MB 時改名為 `Guard Center.previous.log`；重複的訊息只計次數，不會每次都寫入。
 
-Guard Center is a Windows-only application.
+顯示卡驅動重置時，Windows 可能回報桌面合成無法使用，Guard Center 遇到這種情況會繼續執行。
+發生其他未處理的 .NET 例外時，會先把詳情寫入記錄檔，再自動重新啟動並縮到系統匣，10 分鐘內最多 3 次。原生程式碼內的當機不在處理範圍內。
 
-Recommended:
+---
+
+# 系統需求
+
+## 作業系統
+
+Guard Center 是 Windows 專用程式。
+
+建議：
 
 - Windows 10
 - Windows 11
 
-Some features depend on modern Windows APIs, so Windows 11 is the primary target environment.
+部分功能依賴現代 Windows API，因此 Windows 11 是主要使用環境。
 
-## Runtime / development environment
+## Runtime / 開發環境
 
-Project target framework:
+專案 Target Framework：
 
 ```text
 net10.0-windows
 ```
 
-Technologies used:
+使用：
 
 - .NET 10
 - WPF
@@ -1145,172 +1286,194 @@ Technologies used:
 
 ---
 
-# Run from source
+# 從原始碼執行
 
-The GitHub repository currently has no official Releases, so you can build directly from source.
+目前 GitHub Repository 尚未提供正式 Releases，因此可以直接從原始碼建置。
 
-First install the **.NET 10 SDK**.
+需要先安裝：
 
-Then clone:
+**.NET 10 SDK**
+
+然後 Clone：
 
 ```powershell
 git clone https://github.com/daniel88516/Guard-Center.git
 cd Guard-Center
 ```
 
-Restore:
+Restore：
 
 ```powershell
 dotnet restore "src/Guard Center.csproj"
 ```
 
-Build:
+Build：
 
 ```powershell
 dotnet build "src/Guard Center.csproj"
 ```
 
-Run:
+執行：
 
 ```powershell
 dotnet run --project "src/Guard Center.csproj"
 ```
 
-Or run this directly:
+或直接執行：
 
 ```text
 src\bin\Debug\net10.0-windows\Guard Center.exe
 ```
 
-# Build a distributable version
+# 建置可交付版本
 
-On a Windows x64 computer with the .NET 10 SDK installed, run this from the project root:
+建置者在 Windows x64 電腦安裝 .NET 10 SDK 後，於專案根目錄執行：
 
 ```powershell
 .\build.bat
 ```
 
-The script publishes the main program and UAC Guard Host, then packages them as `dist\Guard Center.exe`.
-**The final `dist` directory contains only this file**. You can distribute the exe by itself without the source code or `bin` directory.
-Build messages are in English; the window stays open after success or failure until you press any key. Use `.\build.bat --no-pause` in scripts.
+腳本會發布主程式及 UAC Guard Host，封裝成 `dist\Guard Center.exe`。
+**`dist` 最終只有這一個檔案**；交付時可以單獨複製此 exe，不必附上原始碼或 `bin` 目錄。
+建置訊息使用英文；成功或失敗時視窗會停留，按任意鍵才關閉。在腳本中可用 `.\build.bat --no-pause`。
 
-On first launch on Windows x64, the single-file launcher automatically extracts the bundled program files and .NET 10 runtime to `%LOCALAPPDATA%\Guard Center\Portable`, then starts the main program.
-Users therefore do not need to install the .NET Desktop Runtime, open an IDE, or compile the program themselves.
-Normal settings are stored in `%LOCALAPPDATA%\Guard Center\Portable\State\Shared\settings.ini` and remain available if the exe is updated or moved. After a normal launch, only the current version is kept there; earlier extracted versions are removed unless they are in use.
+使用者在 Windows x64 上首次啟動時，單檔啟動器會自動將內含的程式檔及
+.NET 10 執行環境展開至 `%LOCALAPPDATA%\Guard Center\Portable`，再啟動主程式。
+因此使用者不需安裝 .NET Desktop Runtime、開啟 IDE 或自行編譯。
+一般設定存於 `%LOCALAPPDATA%\Guard Center\Portable\State\Shared\settings.ini`；
+更新或移動 exe 時仍可沿用設定。正常啟動後只保留目前版本的展開檔，舊版會自動刪除，使用中的除外。
 
-Special features such as UAC Guard may still require suitable hardware, drivers, additional components, and user authorization.
-There is currently no public GitHub Release or installer.
-
----
-
-# Which features require administrator privileges?
-
-Guard Center itself **does not need to run as administrator all the time**.
-
-General features run with standard user privileges.
-
-These actions may require elevation:
-
-- Some Device Guard repairs
-- UAC Guard installation/repair
-- UAC Guard Protected Host management
-- VSR driver-level settings
-- Some PnP device operations
-- Launching apps through gsudo in Link Guard
-
-Guard Center requests Windows UAC only when needed.
+UAC Guard 等特殊功能仍可能需要相應硬體、驅動、額外元件與使用者授權。
+目前尚未提供公開的 GitHub Release 或安裝程式。
 
 ---
 
-# Important usage principles
+# 哪些功能需要 Administrator？
 
-Guard Center is designed to avoid scanning the entire computer constantly after launch.
+Guard Center 本身**不需要整個程式永遠以 Administrator 身分執行**。
 
-Most expensive operations run only when needed.
+一般功能會維持 Standard User 權限。
 
-For example:
+但下列操作可能需要提升權限：
 
-- The app catalog loads in the background
-- Display topology refreshes in response to events
-- Windows reports changes of audio devices, input method settings and the System log, so they are not polled
-- Audio sessions update only when the relevant pages need them
-- Display DDC operations do not block the UI
-- Game Helper scans All apps only when it is first opened
-- Link Guard loads the application catalog only when needed, and checks running apps only while a rule is enabled
-- Memory used by the startup scans or an opened window is returned to Windows shortly afterwards
+- Device Guard 部分 Repair
+- UAC Guard 安裝 / 修復
+- UAC Guard Protected Host 管理
+- VSR Driver-level 設定
+- 部分 PnP Device 操作
+- Link Guard 使用 gsudo 啟動 App
 
-Leaving Guard Center in the system tray therefore does not mean it continuously runs every hardware scan.
+需要時 Guard Center 才會要求 Windows UAC。
+
+---
+
+# 使用上的重要觀念
+
+Guard Center 的設計原則不是「啟動後一直掃描整台電腦」。
+
+大部分昂貴操作只在有需要時執行。
+
+例如：
+
+- App Catalog 使用背景載入
+- Display topology 使用事件式刷新
+- 音訊裝置、輸入法設定與系統記錄的變化由 Windows 主動通知，不需要持續輪詢
+- Audio Session 只在相關頁面需要時更新
+- Display DDC 操作不阻塞 UI
+- Game Helper 的 All Apps 第一次開啟才掃描
+- Link Guard 的 Application Catalog 需要時才載入，且只有啟用規則時才檢查執行中的 App
+- 啟動掃描與開啟視窗用掉的記憶體，會在稍後還給 Windows
+
+因此單純把 Guard Center 留在 System Tray，不代表它會不停執行所有 Hardware Scan。
 
 ---
 
 # Troubleshooting
 
-## An app's audio session is missing
+## 找不到 App Audio Session
 
-Play audio from the app once, then return to Audio Guard.
+先讓該 App 播放音訊，再回到 Audio Guard。
 
-## Brightness / Contrast is missing in Display Guard
+## Display Guard 看不到 Brightness / Contrast
 
-Possible reasons:
+可能原因：
 
-- The monitor does not support DDC/CI
-- DDC/CI is disabled in the monitor's on-screen display (OSD)
-- The driver does not expose the feature
-- The display has just resumed from sleep
-- A dock or adapter blocks DDC commands
+- 顯示器不支援 DDC/CI
+- 顯示器 OSD 中關閉 DDC/CI
+- Driver 不提供該功能
+- Display 剛從 Sleep 恢復
+- Dock / Adapter 阻擋 DDC Command
 
-Try **Refresh** and make sure DDC/CI is enabled in the monitor's OSD.
+先嘗試：
 
-## VSR Guard reports NVIDIA GPU Unsupported
+**Refresh**
 
-Check that:
+並確認螢幕 OSD 中 DDC/CI 已啟用。
 
-- You are using an NVIDIA RTX GPU
-- The NVIDIA driver is working
-- The GPU is currently enabled
+## VSR Guard 顯示 NVIDIA GPU Unsupported
 
-## Chrome Graphics Acceleration cannot be changed
+確認：
 
-If Chrome is running, it may write its own Local State back over the change.
+- 使用的是 NVIDIA RTX GPU
+- NVIDIA Driver 正常
+- GPU 目前處於啟用狀態
 
-First:
+## Chrome Graphics Acceleration 無法修改
 
-1. Close every Chrome window
-2. Confirm that all Chrome processes have exited
-3. Change the setting again
+如果 Chrome 正在執行，Chrome 可能會重新寫回自己的 Local State。
 
-## UAC Guard cannot find Codex
+先：
 
-UAC Guard's Codex Process Mode needs to find the **OpenAI Codex Windows App** and its `app-server` process.
+1. 關閉所有 Chrome 視窗
+2. 確認 Chrome Process 已完全退出
+3. 再重新設定
 
-If Codex has not started, UAC Guard waits for it.
+## UAC Guard 找不到 Codex
 
-## Device Guard still reports a problem after repair
+UAC Guard 的 Codex Process Mode 需要找到：
 
-Some driver/PnP problems cannot be fixed by restarting the device alone.
+**OpenAI Codex Windows App**
 
-You may still need to:
+以及它的：
 
-- Restart Windows
-- Disconnect and reconnect the device
-- Update the driver
-- Reinstall the driver
-- Use an OEM utility
+`app-server`
 
-Device Guard tries to show the corresponding state, such as `Restart required` or `Driver required`.
+Process。
+
+如果 Codex 尚未啟動，UAC Guard 會保持等待狀態。
+
+## Device Guard 修復後仍異常
+
+部分 Driver / PnP 問題不能單靠 Restart Device 解決。
+
+可能仍需要：
+
+- Windows Restart
+- 重新插拔裝置
+- 更新 Driver
+- 重新安裝 Driver
+- OEM Utility
+
+Device Guard 會盡量顯示對應狀態，例如：
+
+`Restart required`
+
+或：
+
+`Driver required`
 
 ---
 
-# Technical architecture
+# 技術架構
 
-Main structure:
+主要結構：
 
 ```text
 Guard-Center
 │
-├─ README.md, build.bat, Guard Center.exe (local build artifact; not tracked by Git)
+├─ README.md、build.bat、Guard Center.exe（本機建置檔，Git 不追蹤）
 ├─ src
-│  ├─ Guard Center.csproj, App.xaml, App.xaml.cs
+│  ├─ Guard Center.csproj、App.xaml、App.xaml.cs
 │  ├─ Modules
 │  ├─ Shared
 │  ├─ Tools
@@ -1318,12 +1481,12 @@ Guard-Center
 │  │  └─ PortableLauncher
 │  ├─ GuardCenter.Tests
 │  └─ Assets
-└─ dist (build output; not tracked by Git)
+└─ dist（建置輸出，Git 不追蹤）
 ```
 
-The main program and UI run in a standard user context.
+主要程式與 UI 維持 Standard User Context。
 
-Only specific operations that require administrator privileges use a separate elevated host or gsudo.
+只有需要系統管理員權限的特定操作才透過獨立的 Elevated Host 或 gsudo 執行。
 
 ---
 
@@ -1333,4 +1496,4 @@ Repository:
 
 https://github.com/daniel88516/Guard-Center
 
-Guard Center aims to bring Windows features that you regularly adjust, monitor, or repair into one interface, reducing the need to switch between Control Panel, Settings pages, and third-party tools.
+Guard Center 的目標不是取代 Windows Settings，而是將實際日常會需要反覆調整、監控或修復的 Windows 功能集中到一個介面，減少在不同控制台、設定頁面與第三方工具之間切換。
