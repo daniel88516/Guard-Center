@@ -838,7 +838,7 @@ namespace GuardCenter.Tests
             AssertEqual(4, incidents[1].EventCount, "every event is counted");
             AssertEqual(3, incidents[1].Messages.Count, "repeated messages are listed once");
             AssertEqual("Game", incidents[1].Context.ForegroundApp, "details join their incident by time");
-            AssertTrue(MainWindow.FormatGpuGuardReport(incidents).Contains("前景程式 Game"),
+            AssertTrue(MainWindow.FormatGpuGuardReport(incidents).Contains("前景程式  Game"),
                 "the report includes the recorded app");
         }
 
@@ -1234,6 +1234,32 @@ namespace GuardCenter.Tests
                 FieldInfo selected = typeof(MainWindow).GetField("selectedModuleIndex", hidden);
                 var title = (System.Windows.Controls.TextBlock)window.FindName("PageTitleText");
                 var status = (System.Windows.Controls.TextBlock)window.FindName("StatusTextBlock");
+                Run("driver events are selectable text that copies as shown and lets the page scroll", delegate
+                {
+                    var time = new DateTime(2026, 12, 15, 16, 50, 28);
+                    List<GpuIncident> incidents = GpuIncidentBuilder.Build(new[]
+                    {
+                        CreateDriverEvent(1, time, "Error occurred on GPUID: 100"),
+                        CreateDriverEvent(2, time.AddDays(1), "GpuRcReset TDR occurred on GPUID:100"),
+                        CreateDriverEvent(3, time.AddDays(1).AddSeconds(3), "Reset TDR occurred on GPUID:100")
+                    }, null);
+                    var box = window.CreateSelectableText(MainWindow.FormatGpuGuardLines(incidents));
+                    var panel = new System.Windows.Controls.StackPanel();
+                    panel.Children.Add(box);
+                    panel.Measure(new System.Windows.Size(600, 2000));
+                    panel.Arrange(new System.Windows.Rect(0, 0, 600, 2000));
+                    box.SelectAll();
+                    AssertEqual(MainWindow.FormatGpuGuardReport(incidents), box.Selection.Text.TrimEnd(), "selected text");
+                    bool reachedPage = false;
+                    panel.MouseWheel += delegate { reachedPage = true; };
+                    var content = (System.Windows.UIElement)System.Windows.Media.VisualTreeHelper.GetChild(box, 0);
+                    content.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(
+                        System.Windows.Input.Mouse.PrimaryDevice, 0, -120)
+                    {
+                        RoutedEvent = System.Windows.UIElement.MouseWheelEvent
+                    });
+                    AssertTrue(reachedPage, "the wheel scrolls the page");
+                });
                 Run("a finished VSR action leaves the page that is open now alone", delegate
                 {
                     selected.SetValue(window, 9);

@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 
 namespace GuardCenter
@@ -13,7 +14,7 @@ namespace GuardCenter
     public partial class MainWindow
     {
         private const int GpuGuardModuleIndex = 10;
-        private const int GpuGuardVisibleIncidents = 15;
+        private const int GpuGuardVisibleIncidents = 100;
         private const int GpuGuardRefreshSeconds = 3;
 
         private TextBlock gpuGuardAdapterText;
@@ -142,16 +143,17 @@ namespace GuardCenter
                 return;
             }
 
-            Brush warning = BrushFromRgb(0xF2, 0xB8, 0x4B);
-            Brush bad = BrushFromRgb(0xFF, 0x76, 0x76);
             int visible = Math.Min(incidents.Count, GpuGuardVisibleIncidents);
-            for (int i = 0; i < visible; i++)
+            SettingsStack.Children.Add(new Border
             {
-                AddCard(incidents[i].Start.ToString("yyyy-MM-dd HH:mm:ss"),
-                    FormatGpuGuardIncident(incidents[i]),
-                    CreateUacGuardBadge(incidents[i].IsReset ? "驅動重置" : "驅動錯誤",
-                        incidents[i].IsReset ? bad : warning), false);
-            }
+                Background = CardBrush,
+                BorderBrush = CardBorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = ZThickness(18, 14, 18, 14),
+                Margin = ZThickness(0, 0, 0, 8),
+                Child = CreateSelectableText(FormatGpuGuardLines(incidents.GetRange(0, visible)))
+            });
             if (incidents.Count > visible)
             {
                 AddCard(string.Empty, "另有 " + (incidents.Count - visible)
@@ -159,58 +161,136 @@ namespace GuardCenter
             }
         }
 
-        internal static string FormatGpuGuardIncident(GpuIncident incident)
+        // The page and the copied report use the same lines.
+        internal static List<List<KeyValuePair<string, Brush>>> FormatGpuGuardLines(IList<GpuIncident> incidents)
         {
-            var text = new StringBuilder();
-            int seconds = (int)Math.Round((incident.End - incident.Start).TotalSeconds);
-            text.Append(incident.EventCount).Append(" 筆事件");
-            if (seconds > 0)
+            Brush reset = BrushFromRgb(0xFF, 0x76, 0x76);
+            Brush error = BrushFromRgb(0xF2, 0xB8, 0x4B);
+            var lines = new List<List<KeyValuePair<string, Brush>>>();
+            Action<string, Brush, bool> add = delegate(string text, Brush brush, bool newLine)
             {
-                text.Append("，歷時 ").Append(seconds).Append(" 秒");
-            }
-            text.AppendLine().Append(string.Join(Environment.NewLine, incident.Messages));
-
-            GpuIncidentContext context = incident.Context;
-            if (context == null)
+                if (newLine) lines.Add(new List<KeyValuePair<string, Brush>>());
+                lines[lines.Count - 1].Add(new KeyValuePair<string, Brush>(text, brush));
+            };
+            for (int i = 0; i < incidents.Count; i++)
             {
-                return text.ToString();
-            }
+                GpuIncident incident = incidents[i];
+                if (i > 0) add(string.Empty, TextBrush, true);
+                add(incident.Start.ToString("yyyy-MM-dd HH:mm:ss"), NavIconBrush, true);
+                add(incident.IsReset ? "  驅動重置" : "  驅動錯誤", incident.IsReset ? reset : error, false);
+                if (incident.EventCount == 1 && incident.Messages.Count == 1)
+                {
+                    add("  " + incident.Messages[0], TextBrush, false);
+                }
+                else
+                {
+                    int seconds = (int)Math.Round((incident.End - incident.Start).TotalSeconds);
+                    add("  " + incident.EventCount + " 筆事件" + (seconds > 0 ? "，歷時 " + seconds + " 秒" : string.Empty),
+                        SubtleBrush, false);
+                    for (int j = 0; j < incident.Messages.Count; j++) add("    " + incident.Messages[j], TextBrush, true);
+                }
 
-            var facts = new List<string>();
-            if (context.ForegroundApp.Length > 0) facts.Add("前景程式 " + context.ForegroundApp);
-            if (context.RecentApps.Count > 0) facts.Add("稍早使用 " + string.Join("、", context.RecentApps));
+                List<KeyValuePair<string, string>> facts = GetGpuGuardFacts(incident.Context);
+                for (int j = 0; j < facts.Count; j++)
+                {
+                    add("    " + facts[j].Key + "  ", SubtleBrush, true);
+                    add(facts[j].Value, MutedBrush, false);
+                }
+            }
+            return lines;
+        }
+
+        private static List<KeyValuePair<string, string>> GetGpuGuardFacts(GpuIncidentContext context)
+        {
+            var facts = new List<KeyValuePair<string, string>>();
+            if (context == null) return facts;
+
+            if (context.ForegroundApp.Length > 0)
+            {
+                facts.Add(new KeyValuePair<string, string>("前景程式", context.ForegroundApp));
+            }
+            if (context.RecentApps.Count > 0)
+            {
+                facts.Add(new KeyValuePair<string, string>("稍早使用", string.Join("、", context.RecentApps)));
+            }
+            var status = new List<string>();
             if (context.VramUsedBytes.HasValue)
             {
-                facts.Add("VRAM " + GpuGuardModule.FormatBytes(context.VramUsedBytes.Value) + " / "
+                status.Add("VRAM " + GpuGuardModule.FormatBytes(context.VramUsedBytes.Value) + " / "
                     + GpuGuardModule.FormatBytes(context.VramTotalBytes));
             }
-            if (context.TemperatureCelsius.HasValue) facts.Add(context.TemperatureCelsius.Value + "°C");
-            if (context.PowerWatts.HasValue) facts.Add(context.PowerWatts.Value.ToString("0") + " W");
-            if (context.Commit.LimitBytes > 0)
+            if (context.TemperatureCelsius.HasValue) status.Add(context.TemperatureCelsius.Value + "°C");
+            if (context.PowerWatts.HasValue) status.Add(context.PowerWatts.Value.ToString("0") + " W");
+            if (context.Commit.LimitBytes > 0) status.Add("虛擬記憶體 " + context.Commit.Percent.ToString("0") + "%");
+            if (status.Count > 0)
             {
-                facts.Add("虛擬記憶體 " + context.Commit.Percent.ToString("0") + "%");
+                facts.Add(new KeyValuePair<string, string>("當時狀態", string.Join(" · ", status)));
             }
-            text.AppendLine().Append("當時：").Append(string.Join("，", facts));
             if (context.TopProcesses.Count > 0)
             {
-                text.AppendLine().Append("VRAM 用量：")
-                    .Append(GpuGuardModule.FormatProcesses(context.TopProcesses));
+                facts.Add(new KeyValuePair<string, string>("VRAM 用量",
+                    GpuGuardModule.FormatProcesses(context.TopProcesses)));
             }
-            return text.ToString();
+            return facts;
         }
 
         internal static string FormatGpuGuardReport(IList<GpuIncident> incidents)
         {
             var text = new StringBuilder();
-            for (int i = 0; i < incidents.Count; i++)
+            foreach (List<KeyValuePair<string, Brush>> line in FormatGpuGuardLines(incidents))
             {
-                text.Append(incidents[i].Start.ToString("yyyy-MM-dd HH:mm:ss")).Append("  ")
-                    .AppendLine(incidents[i].IsReset ? "驅動重置" : "驅動錯誤")
-                    .AppendLine(FormatGpuGuardIncident(incidents[i])).AppendLine();
+                foreach (KeyValuePair<string, Brush> part in line) text.Append(part.Key);
+                text.AppendLine();
             }
             return text.ToString().TrimEnd();
         }
 
+        // Colored text that the user can select and copy like in a document.
+        internal RichTextBox CreateSelectableText(List<List<KeyValuePair<string, Brush>>> lines)
+        {
+            var document = new FlowDocument
+            {
+                PagePadding = new Thickness(0),
+                FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft JhengHei UI"),
+                FontSize = Z(13),
+                TextAlignment = TextAlignment.Left
+            };
+            foreach (List<KeyValuePair<string, Brush>> line in lines)
+            {
+                // A wrapped line continues further to the right than it starts.
+                var paragraph = new Paragraph
+                {
+                    Margin = ZThickness(48, 0, 0, 3),
+                    TextIndent = -Z(48)
+                };
+                foreach (KeyValuePair<string, Brush> part in line)
+                {
+                    paragraph.Inlines.Add(new Run(part.Key) { Foreground = part.Value });
+                }
+                document.Blocks.Add(paragraph);
+            }
+
+            var box = new RichTextBox(document)
+            {
+                Style = null,
+                IsReadOnly = true,
+                IsUndoEnabled = false,
+                AllowDrop = false,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0),
+                SelectionBrush = AccentBrush,
+                FocusVisualStyle = null,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            // A click must not scroll the page to the start of a long text.
+            box.RequestBringIntoView += delegate(object sender, RequestBringIntoViewEventArgs e)
+            {
+                if (ReferenceEquals(e.TargetObject, box)) e.Handled = true;
+            };
+            return box;
+        }
         private TextBlock CreateGpuGuardValueText()
         {
             return new TextBlock
