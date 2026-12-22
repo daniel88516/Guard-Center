@@ -593,7 +593,101 @@ Power Guard 用來暫時阻止 Windows 因為閒置而自動睡眠。
 
 它使用 Windows Power Request API。
 
-**不會直接修改原本的 Windows Power Plan。**
+**「暫時保持清醒」不會修改 Windows 電源配置；新的「性能模式」則會複製原生配置，建立 Guard Center 專用電源計畫，保留 Windows 原本的配置供還原。**
+
+## 性能模式（Performance Modes）
+
+三種模式皆支援「系統推薦」與個別自訂：
+
+| 模式 | 顯示器關閉 | 閒置睡眠 | 休眠 | CPU / GPU |
+| --- | --- | --- | --- | --- |
+| Always-on Server | 3 分鐘 | 永不 | 永不 | 動態省電，負載時維持完整運算能力 |
+| 平衡模式 | 10 分鐘 | 60 分鐘 | 繼承原 Windows 設定 | 正常動態管理 |
+| 效能模式 | 15 分鐘 | 60 分鐘 | 繼承原 Windows 設定 | EPP 偏效能，CPU 最高狀態仍為 100% |
+
+新功能預設未啟用，直到使用者首次按「套用模式」才建立獨立電源計畫。
+可以設定開機時的預設模式；Guard Center 在已啟用設定下啟動時重新套用預設模式。
+若要遠端持續使用 OpenChatX，離家前請先選 Always-on Server，並將它設成需要的開機預設。
+
+每個模式可調整螢幕關閉、睡眠、休眠、CPU 最低／最高狀態、EPP、PCIe ASPM。
+- 休眠、CPU 最低狀態、EPP、PCIe ASPM 填 `-1` 表示繼承原始配置。
+- GPU 會依 Windows／顯卡驅動自行調整功耗，不會刻意鎖低效能。
+- 修改的是「接電 AC」配置；筆電使用電池 DC 的設定保留來源配置，且 Modern Standby 可能有額外限制。
+- 原 Windows 配置不會被覆蓋，使用「還原原本 Windows 電源計畫」可以重新啟用它。
+- 系統不會因為訓練工作自動切換性能模式。
+
+### 遠端命令介面
+
+Guard Center 必須保持執行中（可縮到系統匣），才能透過 Named Pipe 控制。
+`power-mode.ps1` 是同步的 CLI，用於 OpenChatX、Codex 與終端機：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" status
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" set server
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" default server
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" set balanced
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" set performance
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\D\Guard Center\power-mode.ps1" restore
+```
+
+打包版的 Guard Center.exe 也接受 `--power-mode status`、`--power-mode set server` 等命令，
+但由於它是 GUI 程式且可攜 launcher 會另外啟動子程序，**需同步回應時建議使用 power-mode.ps1**。
+
+### 由 LLM / Agent 管理工作期間的模式
+
+Guard Center **只提供三種性能模式**。不追蹤訓練 PID、不依賴 CPU / GPU 使用率、不判斷 MCP 是否「正在做事」，也不使用專用的工作啟動器。
+
+- Agent 開始任何需要這台電腦持續運作的工作前，先呼叫 `status` 保存 **當前模式**（不是啟動預設），然後 `set server`。
+- 工作完成且確定沒有其他仍需要保持清醒的工作後，才恢復原模式：
+  - 原本 `server` → 繼續維持 `server`。
+  - 原本 `balanced` → `set balanced`。
+  - 原本 `performance` → `set performance`。
+  - 原本沒有啟用 Guard Center 模式（`windows`） → `restore` 還原 Windows 原電源計畫。
+- 例外處理可以用腳本的 `try / finally`；但工作異常中斷、Agent 斷線、仍有 Durable Job 或多個 Agent 同時工作時，**不確定就保持 Server 模式**，避免遠端失聯。
+- 任務完成必須指真實工作完成。ChatGPT 回覆、MCP 呼叫結束、啟動器程序退出，**不一定等於**背景訓練或其他子工作已完成。
+- 多個 Agent 同時工作時，由任務發動方協調恢復時機；不可由其中一個 Agent 提前切回平衡模式。
+- 開機預設（`default`）是獨立設定，Agent 不要因為臨時工作修改它。
+- 遠端人在外面時，必須在離開前就進入 Server 模式，否則電腦可能睡眠後無法接收新的 Agent 指令。
+
+### 單一腳本的例外還原範例
+
+以下 PowerShell 範例會保存**實際當前模式**、切換 Server、執行工作，並在成功或例外後恢復。這適合由同一個腳本全程等待工作完成的情況；**不可**在子工作仍於背景執行時提前還原。
+
+```powershell
+$cli = 'C:\D\Guard Center\power-mode.ps1'
+$previous = (powershell -NoProfile -ExecutionPolicy Bypass -File $cli status | ConvertFrom-Json).Mode
+$entered = $false
+try {
+    $server = powershell -NoProfile -ExecutionPolicy Bypass -File $cli set server | ConvertFrom-Json
+    if (-not $server.Success) { throw 'Cannot enter Server mode' }
+    $entered = $true
+
+    python train.py
+    if ($LASTEXITCODE -ne 0) { throw 'Training failed' }
+}
+finally {
+    if ($entered) {
+        # 只在所有需要此電腦保持清醒的工作都已結束，而且沒有其他 Agent 工作時還原。
+        $target = if ($previous -eq 'windows') { 'restore' } else { 'set' }
+        if ($target -eq 'restore') {
+            powershell -NoProfile -ExecutionPolicy Bypass -File $cli restore
+        } else {
+            powershell -NoProfile -ExecutionPolicy Bypass -File $cli set $previous
+        }
+    }
+}
+```
+
+若 Agent 本身被意外終止，`finally` 不保證執行；此時維持 Server 是安全優先選擇，恢復模式可在重新連線後依已保存的初始模式處理。
+
+Power Guard 原本的「暫時保持清醒」功能仍可手動使用；它與性能模式彼此獨立。
+
+OpenChatX 已建立一條 Always 類型的 Agent Rule：`guard-center-agent-work-modes`，
+提醒代理在工作前後使用上述步驟。其他不使用 OpenChatX 規則的 Agent，需要套用同一份規範。
+
+技術參考：[Windows powercfg](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/powercfg-command-line-options) 與 [Power Request](https://learn.microsoft.com/en-us/windows/win32/power/power-requests)。
+
+## 舊有的暫時保持清醒功能
 
 ## 保持清醒
 
@@ -790,15 +884,19 @@ UAC Guard 會檢查：
 - ACL
 - 目前 gsudo Session
 
-## 一鍵安裝／修復
+## 新電腦一鍵初始化／修復
 
 第一次使用 UAC Guard 時：
 
 選擇：
 
-**一鍵安裝／修復**
+**一鍵初始化這台電腦**（已設定的電腦顯示「一鍵檢查／修復」）
 
-Guard Center 會建立需要的受保護元件。
+完整單檔可攜版已內建 .NET 執行環境與官方 gsudo 2.6.1 x64 安裝檔，不必先安裝 WinGet、更新套件來源或另外下載 gsudo。
+
+Guard Center 會驗證內建安裝檔的 SHA-256，安裝 gsudo、建立受保護的監護程式、設定檔案權限及自動授權排程，然後啟用所選模式並驗證授權是否生效。管理操作中的「初始化並建立 gsudo」也使用同一流程。
+
+換電腦時只需帶走 `Guard Center.exe`，並在新電腦初始化一次。這些 Windows 本機元件無法隨舊電腦的 exe 自動搬移。Codex 桌面版需先安裝；如果已安裝但尚未開啟，初始化後會等待 Codex 啟動並自動授權。
 
 這個步驟會要求一次 Windows UAC 授權。
 

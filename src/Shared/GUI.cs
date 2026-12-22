@@ -37,6 +37,8 @@ namespace GuardCenter
         private readonly PowerGuardModule powerGuardModule;
         private readonly UacGuardModule uacGuardModule;
         private readonly AppActionIpcServer appActionIpcServer;
+        private readonly WindowsPowerModeSchemes powerModeSchemes;
+        private readonly PowerModeIpcServer powerModeIpcServer;
         private DrawingIcon applicationIcon;
         private readonly Forms.NotifyIcon trayIcon;
         private Forms.ToolStripMenuItem powerGuardEnabledMenuItem;
@@ -47,6 +49,7 @@ namespace GuardCenter
         private Forms.ToolStripMenuItem powerGuardUntilManualMenuItem;
         private Forms.ToolStripMenuItem powerGuardRemainingMenuItem;
         private Forms.ToolStripMenuItem screenCrosshairMenuItem;
+        private TrayBrightnessControl trayBrightnessControl;
         private MainWindow mainWindow;
         private Timer uacGuardAutoTimer;
         private int uacGuardAutoTickRunning;
@@ -97,6 +100,15 @@ namespace GuardCenter
             displayModule = new DisplayGuardModule(settings.DisplayGuard, SaveSettings);
             vsrGuardModule = new VsrGuardModule();
             powerGuardModule = new PowerGuardModule(settings.PowerGuard);
+            powerModeSchemes = new WindowsPowerModeSchemes(settings.PowerGuard.Modes, SaveSettings);
+            powerModeIpcServer = new PowerModeIpcServer(HandlePowerModeIpc);
+            // A selected startup default is applied only after the user has opted into profiles.
+            if (settings.PowerGuard.Modes.Enabled)
+            {
+                string startupError;
+                if (!powerModeSchemes.TryApply(settings.PowerGuard.Modes.StartupDefault, out startupError))
+                    AppLog.Write("Power Guard", "Startup profile restore failed: " + startupError);
+            }
             uacGuardModule = new UacGuardModule();
             if (keyboardModule.ApplySavedState())
             {
@@ -157,6 +169,7 @@ namespace GuardCenter
             };
             displayModule.StatusChanged += delegate
             {
+                UpdateTrayBrightness();
                 if (mainWindow != null)
                 {
                     mainWindow.RefreshStatus();
@@ -200,6 +213,7 @@ namespace GuardCenter
             displayModule.Start();
             appActionIpcServer = new AppActionIpcServer(HandleAppActionRequest);
             appActionIpcServer.Start();
+            powerModeIpcServer.Start();
             UpdateTrayText();
 
             uacGuardAutoTimer = new Timer(delegate { BeginUacGuardAutomaticAuthorization(); },
@@ -779,6 +793,95 @@ namespace GuardCenter
             displayModule.QueueAllContrast(percent);
         }
 
+        public PowerModesSettings GetPowerModesSettings()
+        {
+            return settings.PowerGuard.Modes;
+        }
+
+        public bool SetPowerMode(string mode, out string error)
+        {
+            bool succeeded = powerModeSchemes.TryApply(mode, out error);
+            if (succeeded && mainWindow != null)
+                mainWindow.RefreshStatus();
+            return succeeded;
+        }
+
+        public bool SetPowerModeDefault(string mode, out string error)
+        {
+            mode = PowerModeNames.Normalize(mode);
+            if (mode == null) { error = "未知的預設模式。"; return false; }
+            settings.PowerGuard.Modes.StartupDefault = mode;
+            SaveSettings();
+            error = string.Empty;
+            return true;
+        }
+
+        public bool UpdatePowerModeProfile(string mode, PowerModeProfile updated, out string error)
+        {
+            mode = PowerModeNames.Normalize(mode);
+            error = string.Empty;
+            if (mode == null || !PowerModeProfile.IsValid(updated, out error))
+            {
+                if (mode == null) error = "未知的模式。";
+                return false;
+            }
+            PowerModeProfile original = settings.PowerGuard.Modes.Profile(mode).Clone();
+            PowerModeProfile destination = settings.PowerGuard.Modes.Profile(mode);
+            CopyProfile(updated, destination);
+            // Reapply only when editing the currently selected active profile.
+            if (settings.PowerGuard.Modes.Enabled && settings.PowerGuard.Modes.Selected == mode)
+            {
+                if (!powerModeSchemes.TryApply(mode, out error))
+                {
+                    CopyProfile(original, destination);
+                    SaveSettings();
+                    return false;
+                }
+            }
+            SaveSettings();
+            error = string.Empty;
+            return true;
+        }
+
+        private static void CopyProfile(PowerModeProfile from, PowerModeProfile to)
+        {
+            to.DisplayMinutes = from.DisplayMinutes;
+            to.SleepMinutes = from.SleepMinutes;
+            to.HibernateMinutes = from.HibernateMinutes;
+            to.ProcessorMinPercent = from.ProcessorMinPercent;
+            to.ProcessorMaxPercent = from.ProcessorMaxPercent;
+            to.EnergyPreference = from.EnergyPreference;
+            to.PcieLinkState = from.PcieLinkState;
+        }
+
+        public bool RestoreOriginalPowerScheme(out string error)
+        {
+            return powerModeSchemes.TryRestoreOriginal(out error);
+        }
+
+        private PowerModeIpcReply HandlePowerModeIpc(PowerModeIpcMessage msg)
+        {
+            PowerModeIpcReply result = null;
+            // Serialize writes through the UI dispatcher; the IPC loop must not modify settings concurrently.
+            Application.Current.Dispatcher.Invoke(delegate
+            {
+                string error = string.Empty;
+                bool ok = false;
+                if (msg.Action == "status") ok = true;
+                else if (msg.Action == "set") ok = SetPowerMode(msg.Mode, out error);
+                else if (msg.Action == "default") ok = SetPowerModeDefault(msg.Mode, out error);
+                else if (msg.Action == "restore") ok = RestoreOriginalPowerScheme(out error);
+                result = new PowerModeIpcReply
+                {
+                    Success = ok,
+                    Message = ok ? "OK" : error,
+                    Mode = settings.PowerGuard.Modes.Enabled ? settings.PowerGuard.Modes.Selected : "windows",
+                    DefaultMode = settings.PowerGuard.Modes.StartupDefault
+                };
+            });
+            return result;
+        }
+
         public PowerGuardState GetPowerGuardState()
         {
             return powerGuardModule.GetState();
@@ -978,8 +1081,13 @@ namespace GuardCenter
             linkGuardModule.Dispose();
             deviceGuardModule.Dispose();
             displayModule.Dispose();
+            if (trayIcon.ContextMenuStrip != null)
+            {
+                trayIcon.ContextMenuStrip.Dispose();
+            }
             powerGuardModule.StateChanged -= PowerGuardModule_StateChanged;
             powerGuardModule.Dispose();
+            powerModeIpcServer.Dispose();
             if (appActionIpcServer != null)
             {
                 appActionIpcServer.Dispose();
@@ -1064,21 +1172,24 @@ namespace GuardCenter
                 UpdateScreenCrosshairTrayMenu();
             };
             menu.Items.Add(screenCrosshairMenuItem);
-            menu.Items.Add(new StableTrayMenuItem("Zero playback devices now", delegate { ZeroAudioNow(); }));
-            menu.Items.Add(new StableTrayMenuItem("Open Device Guard", delegate
+            trayBrightnessControl = new TrayBrightnessControl(delegate(int percent)
             {
-                ShowMainWindow();
-                if (mainWindow != null)
-                {
-                    mainWindow.ShowDeviceGuard();
-                }
-            }));
+                displayModule.SetSelectedMode(DisplayGuardModes.Live);
+                displayModule.QueueAllBrightness(percent);
+            });
+            menu.Items.Add(new Forms.ToolStripSeparator());
+            menu.Items.Add(new Forms.ToolStripControlHost(trayBrightnessControl)
+            {
+                Margin = new Forms.Padding(4, 2, 4, 2)
+            });
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add(new StableTrayMenuItem("Exit", delegate { ExitApp(); }));
             menu.Opening += delegate
             {
                 UpdatePowerGuardTrayMenu();
                 UpdateScreenCrosshairTrayMenu();
+                trayBrightnessControl.UpdateMonitors(displayModule.GetMonitors());
+                displayModule.TryAutomaticTopologyRefreshAsync();
                 StabilizeTrayMenuItemHeights(menu, powerDropDown);
             };
             menu.Closing += KeepTrayMenuOpenOnItemClick;
@@ -1086,6 +1197,23 @@ namespace GuardCenter
             UpdateScreenCrosshairTrayMenu();
             StabilizeTrayMenuItemHeights(menu, powerDropDown);
             return menu;
+        }
+
+        private void UpdateTrayBrightness()
+        {
+            var dispatcher = Application.Current.Dispatcher;
+            if (disposed || dispatcher.HasShutdownStarted)
+            {
+                return;
+            }
+            dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (!disposed && trayBrightnessControl != null
+                    && trayIcon.ContextMenuStrip != null && trayIcon.ContextMenuStrip.Visible)
+                {
+                    trayBrightnessControl.UpdateMonitors(displayModule.GetMonitors());
+                }
+            }));
         }
 
         internal static int StabilizeTrayMenuItemHeights(params Forms.ToolStripDropDownMenu[] menus)
@@ -4156,7 +4284,7 @@ namespace GuardCenter
             AddCard("3. NVIDIA RTX Video Super Resolution",
                 vsrGuardSnapshot.VsrStateKnown
                     ? (vsrGuardSnapshot.VsrEnabled
-                        ? "The NVIDIA display driver VSR flag is enabled."
+                        ? "NVIDIA RTX Video Super Resolution is enabled."
                         : "VSR is currently disabled in the NVIDIA display driver configuration.")
                     : "The active NVIDIA adapter setting could not be read.",
                 CreateVsrGuardActionPanel(vsrBadge, vsrBrush,
@@ -4290,7 +4418,7 @@ namespace GuardCenter
             {
                 Text = !vsrGuardSnapshot.VsrStateKnown
                     ? "Unknown"
-                    : (vsrGuardSnapshot.VsrEnabled ? "Enabled · currently inactive" : "Disabled"),
+                    : (vsrGuardSnapshot.VsrEnabled ? "Enabled" : "Disabled"),
                 FontSize = Z(14),
                 FontWeight = FontWeights.SemiBold,
                 Foreground = vsrGuardSnapshot.VsrEnabled ? good : warning
@@ -4433,6 +4561,77 @@ namespace GuardCenter
             SettingsStack.Children.Clear();
             audioDependentCards.Clear();
 
+            AddSection("性能模式");
+            PowerModesSettings modes = controller.GetPowerModesSettings();
+            var modeActions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            var modeChoice = new ComboBox
+            {
+                Width = Z(210), Padding = ZThickness(8, 6, 8, 6),
+                Margin = ZThickness(0, 0, 10, 0)
+            };
+            modeChoice.Items.Add("Always-on Server");
+            modeChoice.Items.Add("平衡模式");
+            modeChoice.Items.Add("效能模式");
+            modeChoice.SelectedIndex = modes.Selected == PowerModeNames.Server ? 0
+                : modes.Selected == PowerModeNames.Performance ? 2 : 1;
+            modeActions.Children.Add(modeChoice);
+            modeActions.Children.Add(CreateActionButton("套用模式", true, delegate
+            {
+                string requested = modeChoice.SelectedIndex == 0 ? PowerModeNames.Server
+                    : modeChoice.SelectedIndex == 2 ? PowerModeNames.Performance : PowerModeNames.Balanced;
+                string error;
+                if (!controller.SetPowerMode(requested, out error))
+                    System.Windows.MessageBox.Show(error, "性能模式", MessageBoxButton.OK, MessageBoxImage.Warning);
+                RenderPowerGuardPage();
+            }));
+            AddCard("目前：" + (modes.Enabled ? PowerModeNames.Title(modes.Selected) : "尚未啟用"),
+                "切換後保留 CPU／GPU 動態效能；Server 模式永不自動睡眠，且不需要為訓練切換模式。",
+                modeActions, false);
+
+            var defaultActions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            var defaultChoice = new ComboBox
+            {
+                Width = Z(210), Padding = ZThickness(8, 6, 8, 6),
+                Margin = ZThickness(0, 0, 10, 0)
+            };
+            defaultChoice.Items.Add("Always-on Server");
+            defaultChoice.Items.Add("平衡模式");
+            defaultChoice.Items.Add("效能模式");
+            defaultChoice.SelectedIndex = modes.StartupDefault == PowerModeNames.Server ? 0
+                : modes.StartupDefault == PowerModeNames.Performance ? 2 : 1;
+            defaultActions.Children.Add(defaultChoice);
+            defaultActions.Children.Add(CreateActionButton("儲存預設", false, delegate
+            {
+                string selected = defaultChoice.SelectedIndex == 0 ? PowerModeNames.Server
+                    : defaultChoice.SelectedIndex == 2 ? PowerModeNames.Performance : PowerModeNames.Balanced;
+                string error;
+                if (!controller.SetPowerModeDefault(selected, out error))
+                    System.Windows.MessageBox.Show(error, "開機預設", MessageBoxButton.OK, MessageBoxImage.Warning);
+                RenderPowerGuardPage();
+            }));
+            AddCard("啟動時的預設模式",
+                "下次 Guard Center 啟動時恢復此預設；日常手動切換不會立刻修改預設模式。",
+                defaultActions, false);
+
+            AddSection("各模式的自訂參數");
+            AddPowerModeProfileEditor(PowerModeNames.Server, modes.Server);
+            AddPowerModeProfileEditor(PowerModeNames.Balanced, modes.Balanced);
+            AddPowerModeProfileEditor(PowerModeNames.Performance, modes.Performance);
+
+            AddSection("遠端模式控制");
+            var remoteActions = CreateButtonRow();
+            remoteActions.Children.Add(CreateActionButton("還原原本 Windows 電源計畫", false, delegate
+            {
+                string error;
+                if (!controller.RestoreOriginalPowerScheme(out error))
+                    System.Windows.MessageBox.Show(error, "還原電源計畫", MessageBoxButton.OK, MessageBoxImage.Warning);
+                RenderPowerGuardPage();
+            }));
+            AddCard("由發動工作的 Agent 管理模式",
+                "Agent 在工作開始前先記住目前模式並切換 Always-on Server，所有工作真正結束後才恢復原模式。"
+                + " Guard Center 不偵測 PID、MCP 狀態或工作類型，也不自行猜測何時應切換。",
+                remoteActions, false);
+
             AddSection("暫時保持清醒");
             powerGuardEnabledToggle = CreatePowerGuardMainToggle(state);
             AddCard("保持清醒", "防止系統因閒置自動進入睡眠。",
@@ -4502,6 +4701,98 @@ namespace GuardCenter
             RefreshPowerGuardState();
         }
 
+        private void AddPowerModeProfileEditor(string mode, PowerModeProfile saved)
+        {
+            var panel = new StackPanel();
+            var editors = new Dictionary<string, TextBox>();
+            AddPowerModeValue(panel, editors, "DisplayMinutes", "螢幕關閉（分鐘，0 = 永不）", saved.DisplayMinutes);
+            AddPowerModeValue(panel, editors, "SleepMinutes", "自動睡眠（分鐘，0 = 永不）", saved.SleepMinutes);
+            AddPowerModeValue(panel, editors, "HibernateMinutes", "自動休眠（分鐘，-1 = 繼承原設定）", saved.HibernateMinutes);
+            AddPowerModeValue(panel, editors, "ProcessorMinPercent", "CPU 最小狀態（%，-1 = 繼承）", saved.ProcessorMinPercent);
+            AddPowerModeValue(panel, editors, "ProcessorMaxPercent", "CPU 最大狀態（%）", saved.ProcessorMaxPercent);
+            AddPowerModeValue(panel, editors, "EnergyPreference", "CPU 能源偏好 EPP（0 效能優先～100 節能，-1 = 繼承）",
+                saved.EnergyPreference);
+            AddPowerModeValue(panel, editors, "PcieLinkState", "PCIe ASPM（-1 繼承、0 關、1 中、2 最大節能）",
+                saved.PcieLinkState);
+
+            var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = ZThickness(0, 8, 0, 0) };
+            buttons.Children.Add(CreateActionButton("恢復系統推薦", false, delegate
+            {
+                string error;
+                if (!controller.UpdatePowerModeProfile(mode, PowerModeProfile.Recommended(mode), out error))
+                    System.Windows.MessageBox.Show(error, "性能模式", MessageBoxButton.OK, MessageBoxImage.Warning);
+                RenderPowerGuardPage();
+            }));
+            buttons.Children.Add(CreateActionButton("儲存自訂", true, delegate
+            {
+                var modified = saved.Clone();
+                try
+                {
+                    modified.DisplayMinutes = int.Parse(editors["DisplayMinutes"].Text);
+                    modified.SleepMinutes = int.Parse(editors["SleepMinutes"].Text);
+                    modified.HibernateMinutes = int.Parse(editors["HibernateMinutes"].Text);
+                    modified.ProcessorMinPercent = int.Parse(editors["ProcessorMinPercent"].Text);
+                    modified.ProcessorMaxPercent = int.Parse(editors["ProcessorMaxPercent"].Text);
+                    modified.EnergyPreference = int.Parse(editors["EnergyPreference"].Text);
+                    modified.PcieLinkState = int.Parse(editors["PcieLinkState"].Text);
+                }
+                catch (Exception)
+                {
+                    System.Windows.MessageBox.Show("所有欄位必須填入有效整數。", "性能模式",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                string error;
+                if (!controller.UpdatePowerModeProfile(mode, modified, out error))
+                    System.Windows.MessageBox.Show(error, "性能模式", MessageBoxButton.OK, MessageBoxImage.Warning);
+                else
+                    RenderPowerGuardPage();
+            }));
+            panel.Children.Add(buttons);
+
+            var expander = new Expander
+            {
+                Header = PowerModeNames.Title(mode) + "  ·  自訂／推薦",
+                Content = panel,
+                IsExpanded = false,
+                Foreground = TextBrush,
+                Margin = ZThickness(0, 2, 0, 2)
+            };
+            AddCard(PowerModeNames.Title(mode),
+                mode == PowerModeNames.Server
+                    ? "推薦：螢幕 3 分鐘關閉、永不睡眠或休眠，處理器仍可全速訓練。"
+                    : mode == PowerModeNames.Balanced
+                        ? "推薦：螢幕 10 分鐘關閉、60 分鐘睡眠，保持 Windows 平衡策略。"
+                        : "推薦：螢幕 15 分鐘關閉、60 分鐘睡眠，EPP 偏效能。",
+                expander, false);
+        }
+
+        private void AddPowerModeValue(StackPanel panel, Dictionary<string, TextBox> editors,
+            string key, string caption, int value)
+        {
+            var row = new DockPanel { Margin = ZThickness(0, 5, 0, 5) };
+            var editor = new TextBox
+            {
+                Width = Z(75),
+                Text = value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = ZThickness(10, 0, 0, 0)
+            };
+            editors.Add(key, editor);
+            DockPanel.SetDock(editor, Dock.Right);
+            row.Children.Add(editor);
+            row.Children.Add(new TextBlock
+            {
+                Text = caption,
+                FontSize = Z(12),
+                Foreground = MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            panel.Children.Add(row);
+        }
+
         private void RenderUacGuardPage()
         {
             RenderUacGuardPageCore();
@@ -4511,7 +4802,7 @@ namespace GuardCenter
         private void RenderUacGuardPageCore()
         {
             ConfigureHeader("UAC Guard",
-                "可選 Codex 行程週期，或由 Guard Center 開啟到完全退出的類永久授權。", false);
+                "新電腦按一次初始化，即可安裝元件並啟用所選的管理員授權模式。", false);
             HeaderHelpButton.Visibility = Visibility.Visible;
             SettingsStack.Children.Clear();
             audioDependentCards.Clear();
@@ -4521,10 +4812,10 @@ namespace GuardCenter
             var statusActions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
             Button install = CreateActionButton(IsUacGuardOperationBusy("install") ? "處理中…"
                     : (uacGuardStatus != null && uacGuardStatus.IsReady
-                        ? "一鍵重新安裝／修復" : "一鍵安裝／修復"),
+                        ? "一鍵檢查／修復" : "一鍵初始化這台電腦"),
                 true, async delegate { await RunUacGuardElevatedActionAsync("install"); });
             install.Margin = ZThickness(0, 0, 8, 0);
-            install.IsEnabled = !uacGuardBusy;
+            install.IsEnabled = !uacGuardBusy && uacGuardStatus != null && uacGuardStatus.CodexInstalled;
             statusActions.Children.Add(install);
             Button refresh = CreateActionButton("重新檢查", false,
                 delegate { BeginUacGuardRefresh(); });
@@ -4534,25 +4825,33 @@ namespace GuardCenter
             if (uacGuardStatus == null)
             {
                 AddCard("正在檢查 UAC Guard",
-                    "正在讀取 OpenAI.Codex 套件、工作排程、ACL 與選用捷徑。",
+                    "正在檢查 Codex、內建安裝套件與這台電腦的授權元件。",
                     CreateUacGuardBadge("CHECKING", SubtleBrush), false);
             }
             else
             {
-                AddCard(uacGuardStatus.IsReady ? "免 UAC 管理員入口已就緒" : "UAC Guard 尚未完成設定",
+                AddCard(uacGuardStatus.IsReady ? "這台電腦已完成初始化" : "這台電腦需要初始化／修復",
                     uacGuardStatus.IsReady
                         ? (uacGuardStatus.GsudoSessionActive
                             ? "自動授權已生效；ChatGPT/Codex GUI 本身仍維持一般權限。"
                             : "自動授權元件已就緒，正在等待所選生命週期的目標程序。")
-                        : string.Join("  ", uacGuardStatus.Issues.ToArray()),
+                        : "按上方按鈕並核准一次 Windows UAC，即可自動補齊元件、設定排程並開始授權。 "
+                            + string.Join("  ", uacGuardStatus.Issues.ToArray()),
                     CreateUacGuardBadge(uacGuardStatus.IsReady ? "READY" : "ACTION NEEDED",
                         uacGuardStatus.IsReady ? BrushFromRgb(0x35, 0xC5, 0x8A)
                             : BrushFromRgb(0xF0, 0xB3, 0x4A)), false);
 
-                AddCard("OpenAI.Codex 套件",
+                AddCard("新電腦初始化套件",
+                    uacGuardStatus.BundledGsudoInstallerAvailable
+                        ? "已內建官方 gsudo 安裝檔；可攜版也包含 .NET 執行環境。初始化不需要 WinGet、套件來源或額外下載。換電腦後在新電腦按一次初始化即可。"
+                        : "此版本缺少內建安裝檔；初始化會嘗試線上安裝。若要離線使用，請改用完整的單檔可攜版。",
+                    CreateUacGuardBadge(uacGuardStatus.BundledGsudoInstallerAvailable ? "OFFLINE READY" : "ONLINE SETUP",
+                        uacGuardStatus.BundledGsudoInstallerAvailable ? BrushFromRgb(0x35, 0xC5, 0x8A)
+                            : BrushFromRgb(0xF0, 0xB3, 0x4A)), false);
+                AddCard("Codex 桌面版",
                     uacGuardStatus.CodexInstalled
                         ? "Version " + uacGuardStatus.CodexVersion + " · 每次啟動會重新解析目前版本路徑並驗證 OpenAI 簽章。"
-                        : "找不到目前使用者安裝的 OpenAI.Codex 套件。",
+                        : "請先安裝 Codex 桌面版，再按「重新檢查」與「一鍵初始化這台電腦」。",
                     CreateUacGuardBadge(uacGuardStatus.CodexInstalled ? "FOUND" : "MISSING",
                         uacGuardStatus.CodexInstalled ? BrushFromRgb(0x35, 0xC5, 0x8A) : BrushFromRgb(0xE8, 0x5D, 0x68)), false);
                 AddCard("gsudo 提權引擎",
@@ -4562,7 +4861,7 @@ namespace GuardCenter
                                 UacGuardModule.GuardCenterLifecycleMode, StringComparison.OrdinalIgnoreCase)
                                 ? "；目前選擇 Guard Center 生命週期模式。"
                                 : "；目前只把管理員快取限定給 Codex PID。")
-                        : "尚未安裝官方 gsudo；按上方「一鍵安裝／修復」會自動安裝。",
+                        : "尚未安裝；一鍵初始化會使用內建的官方安裝檔，自動建立 gsudo。",
                     CreateUacGuardBadge(uacGuardStatus.GsudoInstalled ? "FOUND" : "MISSING",
                         uacGuardStatus.GsudoInstalled ? BrushFromRgb(0x35, 0xC5, 0x8A)
                             : BrushFromRgb(0xE8, 0x5D, 0x68)), false);
@@ -4571,7 +4870,7 @@ namespace GuardCenter
                         ? "固定執行 Program Files 內受 ACL 保護的授權監護程序。"
                         : (uacGuardStatus.LifecycleTaskInstalled
                             ? "排程存在，但內容不符合預期；請執行修復。"
-                            : "尚未安裝；若要使用 Guard Center 生命週期模式，請先執行修復。"),
+                            : "尚未安裝；一鍵初始化會自動建立兩種授權模式共用的排程。"),
                     CreateUacGuardBadge(uacGuardStatus.LifecycleTaskConfigurationValid ? "READY" : "NOT READY",
                         uacGuardStatus.LifecycleTaskConfigurationValid ? BrushFromRgb(0x35, 0xC5, 0x8A)
                             : BrushFromRgb(0xF0, 0xB3, 0x4A)), false);
@@ -4628,13 +4927,19 @@ namespace GuardCenter
                 gsudoSessionActive ? "ACTIVE" : "INACTIVE",
                 gsudoSessionActive ? BrushFromRgb(0x35, 0xC5, 0x8A) : SubtleBrush);
             Button startGsudo = CreateActionButton(
-                IsUacGuardOperationBusy("gsudo-start") ? "授權中…" : "立即重新偵測／授權", true,
-                async delegate { await RunUacGuardGsudoSessionAsync(true); });
+                IsUacGuardOperationBusy("gsudo-start") ? "授權中…"
+                    : (uacGuardStatus != null && !uacGuardStatus.IsReady ? "初始化並建立 gsudo" : "立即重新偵測／授權"), true,
+                async delegate
+                {
+                    if (uacGuardStatus != null && !uacGuardStatus.IsReady)
+                        await RunUacGuardElevatedActionAsync("install");
+                    else
+                        await RunUacGuardGsudoSessionAsync(true);
+                });
             startGsudo.Margin = ZThickness(0, 0, 8, 8);
             startGsudo.IsEnabled = !uacGuardBusy && uacGuardStatus != null
-                && uacGuardStatus.GsudoInstalled
-                && (lifecycleSelected ? uacGuardStatus.LifecycleTaskConfigurationValid
-                    : uacGuardStatus.CodexIsRunning)
+                && uacGuardStatus.CodexInstalled
+                && (!uacGuardStatus.IsReady || lifecycleSelected || uacGuardStatus.CodexIsRunning)
                 && !uacGuardStatus.GsudoSessionActive;
             gsudoButtons.Children.Add(startGsudo);
             Button stopGsudo = CreateActionButton(
@@ -4786,7 +5091,7 @@ namespace GuardCenter
                 "先看狀態卡，再決定是否需要修復。",
                 new string[]
                 {
-                    "• 找不到 gsudo：先安裝官方 gsudo 套件，再重新檢查。",
+                    "• 找不到 gsudo：按「一鍵初始化這台電腦」使用內建套件自動補齊；換電腦後也需執行一次。",
                     "• 自動授權排程或 ACL 顯示 NOT READY：執行「安裝／修復自動授權元件」。",
                     "• Codex 模式顯示 INACTIVE：確認 Codex 已啟動並等待數秒，或按「立即重新偵測／授權」。",
                     "• Codex 必須具備 Full Access 才能呼叫本機 gsudo；sandbox 權限與 Windows Administrator 是不同層級。",
@@ -4938,19 +5243,19 @@ namespace GuardCenter
             RenderUacGuardPageCore();
             try
             {
-                UacGuardActionResult result = await uacGuardModule.RequestElevatedActionAsync(action);
-                ShowUacGuardResult(result);
+                UacGuardActionResult result = string.Equals(action, "uninstall", StringComparison.OrdinalIgnoreCase)
+                    ? await uacGuardModule.RequestElevatedActionAsync(action)
+                    : await uacGuardModule.InitializeForCurrentComputerAsync(settings.UacGuard.AuthorizationMode);
                 if (result.Success && string.Equals(action, "uninstall", StringComparison.OrdinalIgnoreCase))
                 {
                     settings.UacGuard.AuthorizationMode = UacGuardModule.CodexProcessMode;
                     controller.SaveSettings();
                 }
-                else if (result.Success && string.Equals(settings.UacGuard.AuthorizationMode,
-                    UacGuardModule.GuardCenterLifecycleMode, StringComparison.OrdinalIgnoreCase))
+                else if (result.Success)
                 {
-                    UacGuardActionResult lifecycle = await uacGuardModule.StartLifecycleGsudoSessionAsync();
-                    ShowUacGuardResult(lifecycle, false);
+                    automaticAuthorizationWasPaused = false;
                 }
+                ShowUacGuardResult(result);
             }
             finally
             {

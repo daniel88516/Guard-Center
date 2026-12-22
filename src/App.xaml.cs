@@ -18,6 +18,12 @@ namespace GuardCenter
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             SliderMouseWheelBehavior.Initialize();
 
+            if (PowerModeCommandLine.TryHandle(e.Args))
+            {
+                Shutdown(Environment.ExitCode);
+                return;
+            }
+
             if (UacGuardModule.TryHandleCommandLine(e.Args))
             {
                 Shutdown(Environment.ExitCode);

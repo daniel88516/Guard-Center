@@ -3,10 +3,14 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Management;
+using System.Net.Http;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace GuardCenter
@@ -20,6 +24,7 @@ namespace GuardCenter
         public bool RunnerAclProtected;
         public bool CodexIsRunning;
         public bool GsudoInstalled;
+        public bool BundledGsudoInstallerAvailable;
         public string GsudoVersion = string.Empty;
         public bool GsudoSessionActive;
         public int GsudoTargetProcessId;
@@ -70,20 +75,36 @@ namespace GuardCenter
         public DateTimeOffset Timestamp { get; set; }
     }
 
+    internal sealed class UacGuardProcessInfo
+    {
+        public int ProcessId;
+        public int ParentProcessId;
+        public string Name = string.Empty;
+        public string ExecutablePath = string.Empty;
+        public string CommandLine = string.Empty;
+        public DateTime StartTimeUtc;
+    }
+
     internal sealed class UacGuardModule
     {
         internal const string LegacyTaskName = "Guard Center - Codex Elevated Launcher";
         internal const string LifecycleTaskName = "Guard Center - gsudo Lifecycle Cache";
         internal const string ElevatedActionSwitch = "--uac-guard-action";
+        internal const string InitializeSwitch = "--uac-guard-initialize";
         internal const string LifecycleHostSwitch = "--uac-guard-lifecycle-cache";
         internal const string CodexProcessMode = "codex-process";
         internal const string GuardCenterLifecycleMode = "guard-center-lifecycle";
         private const int ChildProcessTimeoutMilliseconds = 30000;
         private const int ElevatedActionTimeoutMilliseconds = 60000;
         private const int ElevatedHostTimeoutMilliseconds = 420000;
-        private const int WingetInstallTimeoutMilliseconds = 300000;
+        private const int WingetInstallTimeoutMilliseconds = 60000;
         private const string LifecycleHostFileName = "GuardCenter.UacGuardHost.exe";
         private const string GsudoWingetPackageId = "gerardog.gsudo";
+        internal const string GsudoInstallerUrl =
+            "https://github.com/gerardog/gsudo/releases/download/v2.6.1/gsudo.setup.x64.msi";
+        internal const string GsudoInstallerSha256 =
+            "A0049FD974F1A1E7E133EC31FBD420843E75D49459391EC343B6E7883BFCB895";
+        private const string GsudoInstallerResourceName = "GuardCenter.Assets.gsudo.setup.x64.msi";
         private const int GsudoCacheMinutes = 30;
 
         private static readonly string InstallDirectory = Path.Combine(
@@ -117,8 +138,8 @@ namespace GuardCenter
         public async Task<UacGuardStatus> GetStatusAsync()
         {
             var status = new UacGuardStatus();
-            status.CodexIsRunning = Process.GetProcessesByName("ChatGPT").Length > 0;
-            ApplyGsudoStatus(status);
+            status.BundledGsudoInstallerAvailable = typeof(UacGuardModule).Assembly
+                .GetManifestResourceInfo(GsudoInstallerResourceName) != null;
             status.GsudoInstalled = File.Exists(GsudoPath);
             if (status.GsudoInstalled)
             {
@@ -146,6 +167,10 @@ namespace GuardCenter
             {
                 status.Issues.Add("找不到 OpenAI.Codex AppX 套件。");
             }
+
+            int codexPid = package == null ? 0 : await FindCodexAppServerProcessIdAsync(package);
+            status.CodexIsRunning = codexPid > 0;
+            ApplyGsudoStatus(status, codexPid);
 
             ScheduledTaskInfo lifecycleTask = await GetScheduledTaskInfoAsync(LifecycleTaskName);
             if (lifecycleTask != null)
@@ -179,6 +204,54 @@ namespace GuardCenter
             }
 
             return status;
+        }
+
+        public async Task<UacGuardActionResult> InitializeForCurrentComputerAsync(string mode)
+        {
+            try
+            {
+                return await InitializeForCurrentComputerCoreAsync(mode);
+            }
+            catch (Exception exception)
+            {
+                return Result(false, "初始化未完成：" + exception.Message);
+            }
+        }
+
+        private async Task<UacGuardActionResult> InitializeForCurrentComputerCoreAsync(string mode)
+        {
+            UacGuardActionResult setup = await RequestElevatedActionAsync("install");
+            if (!setup.Success)
+            {
+                return setup;
+            }
+            UacGuardStatus status = await GetStatusAsync();
+            if (!status.IsReady)
+            {
+                return Result(false, "初始化後檢查未通過：" + string.Join("  ", status.Issues));
+            }
+            if (NormalizeAuthorizationMode(mode) == CodexProcessMode && !status.CodexIsRunning)
+            {
+                return Result(true, "這台電腦已完成初始化；開啟 Codex 後會自動建立管理員工作階段。");
+            }
+            UacGuardActionResult session = NormalizeAuthorizationMode(mode) == GuardCenterLifecycleMode
+                ? await StartLifecycleGsudoSessionAsync() : await StartGsudoSessionAsync();
+            if (!session.Success)
+            {
+                return Result(false, "本機元件已安裝，但授權尚未完成：" + session.Message);
+            }
+            DateTime deadline = DateTime.UtcNow.AddSeconds(6);
+            do
+            {
+                status = await GetStatusAsync();
+                if (status.IsReady && status.GsudoSessionActive) break;
+                await Task.Delay(250);
+            }
+            while (DateTime.UtcNow < deadline);
+            return status.IsReady && status.GsudoSessionActive
+                ? Result(true, "這台電腦已完成初始化與驗證，管理員授權已生效。" + session.Message)
+                : Result(false, "本機元件已安裝，但管理員工作階段驗證未通過。"
+                    + string.Join("  ", status.Issues) + " " + status.GsudoSessionMessage);
         }
 
         public async Task<UacGuardActionResult> RequestElevatedActionAsync(string action)
@@ -331,7 +404,7 @@ namespace GuardCenter
         {
             if (!File.Exists(GsudoPath))
             {
-                return Result(false, "找不到 gsudo。請先安裝官方套件。");
+                return Result(false, "這台電腦尚未安裝 gsudo。請到 UAC Guard 按「一鍵初始化這台電腦」，使用內建套件建立本機授權元件。");
             }
 
             ScheduledTaskInfo task = await GetScheduledTaskInfoAsync(LifecycleTaskName);
@@ -342,7 +415,7 @@ namespace GuardCenter
                     StringComparison.OrdinalIgnoreCase);
             if (!taskValid)
             {
-                return Result(false, "自動授權排程尚未安裝；請先執行「修復／重新安裝」。");
+                return Result(false, "這台電腦的授權排程需要設定；請到 UAC Guard 按一鍵初始化或修復。");
             }
 
             await RunProcessCaptureAsync(GsudoPath, "-k", 15000);
@@ -417,6 +490,15 @@ namespace GuardCenter
 
         public static bool TryHandleCommandLine(string[] args)
         {
+            if (args != null && args.Length == 2 && args[0] == InitializeSwitch)
+            {
+                UacGuardActionResult result = Task.Run(() => new UacGuardModule()
+                    .InitializeForCurrentComputerAsync(args[1])).GetAwaiter().GetResult();
+                WriteActionResult(result);
+                Console.WriteLine(JsonSerializer.Serialize(result));
+                Environment.ExitCode = result.Success ? 0 : 1;
+                return true;
+            }
             if (args != null && args.Length == 1
                 && string.Equals(args[0], LifecycleHostSwitch, StringComparison.OrdinalIgnoreCase))
             {
@@ -539,6 +621,7 @@ namespace GuardCenter
 
         private static async Task InstallOrRepairAsync()
         {
+            ValidateProtectedHostSourceFiles();
             await EnsureGsudoInstalledAsync();
 
             WriteProgress("Resolving validated Codex package path.");
@@ -558,7 +641,8 @@ namespace GuardCenter
             ProcessResult signature = await RunPowerShellAsync(signatureScript);
             if (signature.ExitCode != 0)
             {
-                throw new InvalidOperationException("Codex/ChatGPT 執行檔的 OpenAI 數位簽章驗證失敗。");
+                throw new InvalidOperationException("Codex/ChatGPT 執行檔的 OpenAI 數位簽章驗證失敗，結束代碼："
+                    + signature.ExitCode + Environment.NewLine + signature.Output.Trim());
             }
 
             WriteProgress("Installing protected automatic authorization host.");
@@ -684,6 +768,54 @@ namespace GuardCenter
 
         private static async Task EnsureGsudoInstalledAsync()
         {
+            await EnsureGsudoInstalledCoreAsync(() => File.Exists(GsudoPath), ReadBundledGsudoInstaller,
+                payload => InstallGsudoMsiAsync(payload, "bundled offline installer"),
+                EnsureGsudoInstalledOnlineAsync);
+        }
+
+        internal static async Task EnsureGsudoInstalledCoreAsync(Func<bool> isInstalled,
+            Func<byte[]> readBundledInstaller, Func<byte[], Task> installMsi, Func<Task> onlineFallback)
+        {
+            if (isInstalled())
+            {
+                WriteProgress("Official gsudo installation already exists.");
+                return;
+            }
+            byte[] bundled = readBundledInstaller();
+            if (bundled != null)
+            {
+                if (!IsOfficialGsudoInstaller(bundled))
+                {
+                    throw new InvalidDataException("內建 gsudo 安裝檔 SHA-256 驗證失敗，請重新取得完整的 Guard Center。");
+                }
+                await installMsi(bundled);
+            }
+            else
+            {
+                await onlineFallback();
+            }
+            if (!isInstalled())
+            {
+                throw new InvalidOperationException("gsudo 安裝後檢查未通過，找不到預期的執行檔。");
+            }
+        }
+
+        internal static byte[] ReadBundledGsudoInstaller()
+        {
+            using (Stream resource = typeof(UacGuardModule).Assembly.GetManifestResourceStream(
+                GsudoInstallerResourceName))
+            {
+                if (resource == null) return null;
+                using (var buffer = new MemoryStream())
+                {
+                    resource.CopyTo(buffer);
+                    return buffer.ToArray();
+                }
+            }
+        }
+
+        private static async Task EnsureGsudoInstalledOnlineAsync()
+        {
             if (File.Exists(GsudoPath))
             {
                 WriteProgress("Official gsudo installation already exists.");
@@ -691,29 +823,77 @@ namespace GuardCenter
             }
 
             string wingetPath = FindWingetPath();
-            if (string.IsNullOrWhiteSpace(wingetPath))
+            if (!string.IsNullOrWhiteSpace(wingetPath))
             {
-                throw new InvalidOperationException(
-                    "找不到 Windows Package Manager (winget)。請先透過 Microsoft Store 安裝或更新「應用程式安裝程式」，再按一次「一鍵安裝／修復」。");
+                WriteProgress("Installing official gsudo package through winget (60 second limit).");
+                try
+                {
+                    ProcessResult install = await RunProcessCaptureAsync(
+                        wingetPath, GetGsudoWingetInstallArguments(), WingetInstallTimeoutMilliseconds);
+                    WriteProgress("winget exit " + install.ExitCode + ": " + install.Output.Trim());
+                }
+                catch (Exception exception)
+                {
+                    WriteProgress("winget could not complete: " + exception.Message);
+                }
             }
-
-            WriteProgress("Installing official gsudo package through winget.");
-            string arguments = GetGsudoWingetInstallArguments();
-            ProcessResult install = await RunProcessCaptureAsync(
-                wingetPath, arguments, WingetInstallTimeoutMilliseconds);
 
             if (!File.Exists(GsudoPath))
             {
-                string details = install.Output.Trim();
-                if (string.IsNullOrWhiteSpace(details))
-                {
-                    details = "winget 結束代碼：" + install.ExitCode;
-                }
-                throw new InvalidOperationException(
-                    "無法安裝官方 gsudo 套件。" + Environment.NewLine + details);
+                await InstallGsudoFromOfficialReleaseAsync();
+            }
+
+            if (!File.Exists(GsudoPath))
+            {
+                throw new InvalidOperationException("官方 gsudo 安裝程序已結束，但找不到預期的 gsudo 執行檔。");
             }
 
             WriteProgress("Official gsudo package installed successfully.");
+        }
+
+        private static async Task InstallGsudoFromOfficialReleaseAsync()
+        {
+            WriteProgress("Using the pinned official gsudo MSI fallback; verifying SHA-256 before installation.");
+            using (var client = new HttpClient { Timeout = TimeSpan.FromSeconds(90) })
+            {
+                await InstallGsudoMsiAsync(await client.GetByteArrayAsync(GsudoInstallerUrl), "official download");
+            }
+        }
+
+        private static async Task InstallGsudoMsiAsync(byte[] payload, string source)
+        {
+            if (!IsOfficialGsudoInstaller(payload))
+            {
+                throw new InvalidDataException("gsudo 官方安裝檔 SHA-256 驗證失敗，已停止安裝。");
+            }
+            WriteProgress("Installing gsudo from " + source + "; SHA-256 verified.");
+            string staging = Path.Combine(Path.GetTempPath(), "GuardCenter-gsudo-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(staging);
+            string installer = Path.Combine(staging, "gsudo.setup.x64.msi");
+            try
+            {
+                await File.WriteAllBytesAsync(installer, payload);
+                ProcessResult install = await RunProcessCaptureAsync(
+                    Path.Combine(Environment.SystemDirectory, "msiexec.exe"),
+                    "/i " + QuoteCommandLineArgument(installer) + " /qn /norestart", 120000);
+                WriteProgress("Official gsudo MSI exit " + install.ExitCode + ": " + install.Output.Trim());
+                if (install.ExitCode != 0 && install.ExitCode != 3010)
+                {
+                    throw new InvalidOperationException("gsudo 官方 MSI 安裝失敗，結束代碼："
+                        + install.ExitCode + Environment.NewLine + install.Output.Trim());
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(staging, true); }
+                catch (Exception exception) { WriteProgress("MSI staging cleanup: " + exception.Message); }
+            }
+        }
+
+        internal static bool IsOfficialGsudoInstaller(byte[] payload)
+        {
+            return payload != null && string.Equals(Convert.ToHexString(SHA256.HashData(payload)),
+                GsudoInstallerSha256, StringComparison.OrdinalIgnoreCase);
         }
 
         internal static string GetGsudoWingetInstallArguments()
@@ -778,6 +958,7 @@ namespace GuardCenter
 
         private static void CopyProtectedHostFiles()
         {
+            ValidateProtectedHostSourceFiles();
             string[] names =
             {
                 "GuardCenter.UacGuardHost.exe",
@@ -811,6 +992,18 @@ namespace GuardCenter
             }
         }
 
+        private static void ValidateProtectedHostSourceFiles()
+        {
+            foreach (string name in new[] { "GuardCenter.UacGuardHost.exe", "GuardCenter.UacGuardHost.core.dll" })
+            {
+                string source = Path.Combine(AppContext.BaseDirectory, name);
+                if (!File.Exists(source))
+                {
+                    throw new FileNotFoundException("初始化套件不完整，請重新取得完整的單檔可攜版。尚未變更本機授權元件。", source);
+                }
+            }
+        }
+
         private static bool AreProtectedHostFilesInstalled()
         {
             string[] names =
@@ -831,10 +1024,12 @@ namespace GuardCenter
                 "GuardCenter.UacGuardHost.deps.json",
                 "GuardCenter.UacGuardHost.runtimeconfig.json"
             };
+            // Validate the installed host's layout, independent of whether the caller
+            // is a development build with separate DLLs or the portable distribution.
+            bool standaloneHost = new FileInfo(ProtectedLifecycleHostPath).Length > 10000000;
             foreach (string name in optionalNames)
             {
-                if (File.Exists(Path.Combine(AppContext.BaseDirectory, name))
-                    && !File.Exists(Path.Combine(InstallDirectory, name)))
+                if (!standaloneHost && !File.Exists(Path.Combine(InstallDirectory, name)))
                 {
                     return false;
                 }
@@ -1005,7 +1200,7 @@ namespace GuardCenter
             }
         }
 
-        private static void ApplyGsudoStatus(UacGuardStatus status)
+        private static void ApplyGsudoStatus(UacGuardStatus status, int desktopCodexPid)
         {
             try
             {
@@ -1028,12 +1223,15 @@ namespace GuardCenter
                 }
                 status.GsudoTargetProcessId = session.TargetProcessId;
                 status.GsudoSessionMode = lifecycleMode ? GuardCenterLifecycleMode : CodexProcessMode;
-                status.GsudoSessionActive = targetAlive && cacheProcessAlive && session.Ready;
+                status.GsudoSessionActive = targetAlive && cacheProcessAlive && session.Ready
+                    && (lifecycleMode || session.TargetProcessId == desktopCodexPid);
                 status.GsudoSessionMessage = status.GsudoSessionActive
                     ? (session.Message ?? string.Empty)
                     : (lifecycleMode
                         ? "Guard Center 生命週期授權尚未就緒或已撤銷。"
-                        : "先前的 gsudo 工作階段已失效或 Codex PID 已結束。");
+                        : (session.TargetProcessId != desktopCodexPid
+                            ? "目前授權尚未綁定桌面版 Codex app-server。"
+                            : "先前的 gsudo 工作階段已失效或 Codex PID 已結束。"));
             }
             catch
             {
@@ -1087,16 +1285,85 @@ namespace GuardCenter
             }
         }
 
-        private static async Task<int> FindCodexAppServerProcessIdAsync()
+        private static async Task<int> FindCodexAppServerProcessIdAsync(CodexPackageInfo package = null)
         {
-            const string script = "$process = Get-CimInstance Win32_Process -Filter \"Name='codex.exe'\" | "
-                + "Where-Object { $_.CommandLine -match '(^|\\s)app-server(\\s|$)' } | "
-                + "Sort-Object CreationDate -Descending | Select-Object -First 1; "
-                + "if ($process) { [string]$process.ProcessId }";
-            ProcessResult result = await RunPowerShellAsync(script);
-            int processId;
-            return result.ExitCode == 0
-                && int.TryParse(result.StandardOutput.Trim(), out processId) ? processId : 0;
+            package = package ?? await FindCodexPackageAsync();
+            if (package == null)
+            {
+                return 0;
+            }
+
+            try
+            {
+                return await Task.Run(delegate
+                {
+                    var processes = new List<UacGuardProcessInfo>();
+                    using (var searcher = new ManagementObjectSearcher(
+                        "SELECT ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine, CreationDate "
+                        + "FROM Win32_Process WHERE Name='codex.exe' OR Name='ChatGPT.exe'"))
+                    using (ManagementObjectCollection results = searcher.Get())
+                    {
+                        foreach (ManagementObject process in results)
+                        {
+                            using (process)
+                            {
+                                string created = process["CreationDate"] as string;
+                                processes.Add(new UacGuardProcessInfo
+                                {
+                                    ProcessId = Convert.ToInt32(process["ProcessId"]),
+                                    ParentProcessId = Convert.ToInt32(process["ParentProcessId"]),
+                                    Name = process["Name"] as string ?? string.Empty,
+                                    ExecutablePath = process["ExecutablePath"] as string ?? string.Empty,
+                                    CommandLine = process["CommandLine"] as string ?? string.Empty,
+                                    StartTimeUtc = string.IsNullOrEmpty(created) ? DateTime.MinValue
+                                        : ManagementDateTimeConverter.ToDateTime(created).ToUniversalTime()
+                                });
+                            }
+                        }
+                    }
+                    return SelectCodexAppServerProcessId(processes, package.Executable);
+                });
+            }
+            catch (Exception exception)
+            {
+                AppLog.Write("UAC Guard", "Codex desktop process query failed: " + exception.Message);
+                return 0;
+            }
+        }
+
+        internal static int SelectCodexAppServerProcessId(IList<UacGuardProcessInfo> processes,
+            string desktopExecutable)
+        {
+            UacGuardProcessInfo selected = null;
+            foreach (UacGuardProcessInfo candidate in processes)
+            {
+                if (!string.Equals(candidate.Name, "codex.exe", StringComparison.OrdinalIgnoreCase)
+                    || !Regex.IsMatch(candidate.CommandLine ?? string.Empty,
+                        "(?:^|\\s)\"?app-server\"?(?:\\s|$)", RegexOptions.IgnoreCase))
+                {
+                    continue;
+                }
+
+                // Other integrations launch their own app-server. Only authorize the service
+                // launched by the installed desktop app, even when another server is newer.
+                foreach (UacGuardProcessInfo parent in processes)
+                {
+                    if (parent.ProcessId == candidate.ParentProcessId
+                        && string.Equals(parent.Name, "ChatGPT.exe", StringComparison.OrdinalIgnoreCase)
+                        && !string.IsNullOrWhiteSpace(desktopExecutable)
+                        && string.Equals(parent.ExecutablePath, desktopExecutable,
+                            StringComparison.OrdinalIgnoreCase)
+                        && !Regex.IsMatch(parent.CommandLine ?? string.Empty, "(?:^|\\s)--type="))
+                    {
+                        if (selected == null || candidate.StartTimeUtc > selected.StartTimeUtc)
+                        {
+                            selected = candidate;
+                        }
+                        break;
+                    }
+                }
+            }
+            return selected == null ? 0 : selected.ProcessId;
         }
 
         private static bool IsProcessAlive(int processId)
@@ -1127,7 +1394,8 @@ namespace GuardCenter
 
         private static async Task<ProcessResult> RunPowerShellAsync(string script)
         {
-            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(
+                "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; " + script));
             return await RunProcessCaptureAsync(PowerShellPath,
                 "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded);
         }
@@ -1144,6 +1412,13 @@ namespace GuardCenter
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
+            if (string.Equals(fileName, PowerShellPath, StringComparison.OrdinalIgnoreCase))
+            {
+                // A launch from PowerShell 7 can inherit its incompatible built-in modules.
+                // UAC Guard only needs trusted Windows PowerShell system modules.
+                startInfo.Environment["PSModulePath"] = Path.Combine(Environment.SystemDirectory,
+                    "WindowsPowerShell", "v1.0", "Modules");
+            }
             using (Process process = Process.Start(startInfo))
             {
                 if (process == null)

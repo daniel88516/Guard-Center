@@ -28,6 +28,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Assets\UACGuard\gsudo.setup.x64.msi"
+                      LogicalName="GuardCenter.Assets.gsudo.setup.x64.msi" />
+    <Content Include="Assets\UACGuard\NOTICE.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="Assets\Interception\interception-shim.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

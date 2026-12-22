@@ -10,4 +10,12 @@
   <ItemGroup>
     <ProjectReference Include="..\Guard Center.csproj" />
   </ItemGroup>
+  <Target Name="CopyUacGuardHostCoreForLiveTests" AfterTargets="Build">
+    <ItemGroup>
+      <LiveTestHostFiles Include="$(MSBuildProjectDirectory)\..\bin\$(Configuration)\net8.0-windows\GuardCenter.UacGuardHost.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LiveTestHostFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(OutDir)Guard Center.dll"
+          DestinationFiles="$(OutDir)GuardCenter.UacGuardHost.core.dll" />
+  </Target>
 </Project>

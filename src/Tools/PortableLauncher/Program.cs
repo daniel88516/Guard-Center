@@ -41,6 +41,11 @@ internal static class Program
             {
                 throw new InvalidOperationException("Guard Center did not start.");
             }
+            if (args.Length > 0 && args[0] == "--uac-guard-initialize")
+            {
+                process.WaitForExit();
+                return process.ExitCode;
+            }
             return 0;
         }
         catch (Exception error)

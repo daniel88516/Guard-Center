@@ -31,7 +31,7 @@ namespace GuardCenter
     internal sealed class AudioZeroSettings
     {
         public bool Enabled = true;
-        public bool ZeroOnEnable;
+        public bool ZeroOnEnable = true;
         public bool SetMute = true;
         public bool SetVolumeZero = true;
         public bool ReactToPropertyChanges = true;
@@ -265,6 +265,7 @@ namespace GuardCenter
         public string DurationKind = "TwoHours";
         public int CustomDurationMinutes = 120;
         public bool KeepDisplayOn;
+        public PowerModesSettings Modes = new PowerModesSettings();
     }
 
     internal sealed class DisplayGuardSettings
@@ -371,6 +372,19 @@ namespace GuardCenter
                 settings.PowerGuard.CustomDurationMinutes, 1, 43200);
             settings.PowerGuard.KeepDisplayOn = GetBool(values, "PowerGuard.KeepDisplayOn",
                 settings.PowerGuard.KeepDisplayOn);
+            PowerModesSettings modes = settings.PowerGuard.Modes;
+            modes.Enabled = GetBool(values, "PowerModes.Enabled", modes.Enabled);
+            modes.Selected = PowerModeNames.Normalize(GetString(values, "PowerModes.Selected", modes.Selected))
+                ?? PowerModeNames.Balanced;
+            modes.StartupDefault = PowerModeNames.Normalize(GetString(values, "PowerModes.StartupDefault", modes.StartupDefault))
+                ?? PowerModeNames.Balanced;
+            modes.OriginalScheme = GetString(values, "PowerModes.OriginalScheme", modes.OriginalScheme);
+            modes.ServerScheme = GetString(values, "PowerModes.ServerScheme", modes.ServerScheme);
+            modes.BalancedScheme = GetString(values, "PowerModes.BalancedScheme", modes.BalancedScheme);
+            modes.PerformanceScheme = GetString(values, "PowerModes.PerformanceScheme", modes.PerformanceScheme);
+            LoadPowerModeProfile(values, "PowerModes.Server", modes.Server);
+            LoadPowerModeProfile(values, "PowerModes.Balanced", modes.Balanced);
+            LoadPowerModeProfile(values, "PowerModes.Performance", modes.Performance);
             settings.UacGuard.AuthorizationMode = UacGuardModule.NormalizeAuthorizationMode(
                 GetString(values, "UacGuard.AuthorizationMode", settings.UacGuard.AuthorizationMode));
             settings.Appearance.CustomIconPath = GetString(values, "Appearance.CustomIconPath",
@@ -444,6 +458,17 @@ namespace GuardCenter
             lines.Add("PowerGuard.DurationKind=" + settings.PowerGuard.DurationKind);
             lines.Add("PowerGuard.CustomDurationMinutes=" + settings.PowerGuard.CustomDurationMinutes);
             lines.Add("PowerGuard.KeepDisplayOn=" + settings.PowerGuard.KeepDisplayOn);
+            PowerModesSettings modes = settings.PowerGuard.Modes;
+            lines.Add("PowerModes.Enabled=" + modes.Enabled);
+            lines.Add("PowerModes.Selected=" + modes.Selected);
+            lines.Add("PowerModes.StartupDefault=" + modes.StartupDefault);
+            lines.Add("PowerModes.OriginalScheme=" + modes.OriginalScheme);
+            lines.Add("PowerModes.ServerScheme=" + modes.ServerScheme);
+            lines.Add("PowerModes.BalancedScheme=" + modes.BalancedScheme);
+            lines.Add("PowerModes.PerformanceScheme=" + modes.PerformanceScheme);
+            SavePowerModeProfile(lines, "PowerModes.Server", modes.Server);
+            SavePowerModeProfile(lines, "PowerModes.Balanced", modes.Balanced);
+            SavePowerModeProfile(lines, "PowerModes.Performance", modes.Performance);
             lines.Add("UacGuard.AuthorizationMode="
                 + UacGuardModule.NormalizeAuthorizationMode(settings.UacGuard.AuthorizationMode));
             lines.Add("Appearance.CustomIconPath=" + settings.Appearance.CustomIconPath);
@@ -452,6 +477,29 @@ namespace GuardCenter
             lines.Add("Layout.UiScalePercent=" + settings.Layout.UiScalePercent);
             lines.Add("Layout.ModuleOrder=" + ModuleNavigationOrder.Normalize(settings.Layout.ModuleOrder));
             File.WriteAllLines(path, lines.ToArray(), Encoding.UTF8);
+        }
+
+        private static void LoadPowerModeProfile(Dictionary<string, string> values,
+            string prefix, PowerModeProfile profile)
+        {
+            profile.DisplayMinutes = GetInt(values, prefix + ".DisplayMinutes", profile.DisplayMinutes, 0, 1440);
+            profile.SleepMinutes = GetInt(values, prefix + ".SleepMinutes", profile.SleepMinutes, 0, 43200);
+            profile.HibernateMinutes = GetInt(values, prefix + ".HibernateMinutes", profile.HibernateMinutes, -1, 43200);
+            profile.ProcessorMinPercent = GetInt(values, prefix + ".ProcessorMinPercent", profile.ProcessorMinPercent, -1, 100);
+            profile.ProcessorMaxPercent = GetInt(values, prefix + ".ProcessorMaxPercent", profile.ProcessorMaxPercent, 1, 100);
+            profile.EnergyPreference = GetInt(values, prefix + ".EnergyPreference", profile.EnergyPreference, -1, 100);
+            profile.PcieLinkState = GetInt(values, prefix + ".PcieLinkState", profile.PcieLinkState, -1, 2);
+        }
+
+        private static void SavePowerModeProfile(List<string> lines, string prefix, PowerModeProfile profile)
+        {
+            lines.Add(prefix + ".DisplayMinutes=" + profile.DisplayMinutes);
+            lines.Add(prefix + ".SleepMinutes=" + profile.SleepMinutes);
+            lines.Add(prefix + ".HibernateMinutes=" + profile.HibernateMinutes);
+            lines.Add(prefix + ".ProcessorMinPercent=" + profile.ProcessorMinPercent);
+            lines.Add(prefix + ".ProcessorMaxPercent=" + profile.ProcessorMaxPercent);
+            lines.Add(prefix + ".EnergyPreference=" + profile.EnergyPreference);
+            lines.Add(prefix + ".PcieLinkState=" + profile.PcieLinkState);
         }
 
         private static bool GetBool(Dictionary<string, string> values, string key, bool fallback)

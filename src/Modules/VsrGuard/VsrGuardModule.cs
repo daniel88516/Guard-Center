@@ -96,9 +96,9 @@ namespace GuardCenter
         internal const string GpuPreferencesRegistryPath = @"Software\Microsoft\DirectX\UserGpuPreferences";
         internal const string NvidiaDisplayClassPath =
             @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
-        internal const string NvidiaVideoFlagsValue = "_User_Global_VAL_RTXVideoFlags";
-        internal const string NvidiaVideoFlagsExplicitValue = "_User_Global_XEN_RTXVideoFlags";
-        private const uint VsrEnabledBit = 0x00000001u;
+        internal const string NvidiaSuperResolutionValue = "_User_Global_VAL_SuperResolution";
+        internal const string NvidiaSuperResolutionExplicitValue = "_User_Global_XEN_SuperResolution";
+        private const uint DefaultVsrQuality = 3u;
         private const uint NvidiaUserOverrideBit = 0x80000000u;
         private static readonly string GsudoPath = @"C:\Program Files\gsudo\Current\gsudo.exe";
 
@@ -695,22 +695,40 @@ namespace GuardCenter
 
         internal static uint EnableVsrValue(uint current)
         {
-            return current | VsrEnabledBit;
+            // SuperResolution is a quality enum: 0 = off, 1-4 = manual, 5 = auto.
+            // RTXVideoFlags controls indicators and is not the feature's enable state.
+            return current >= 1 && current <= 5 ? current : DefaultVsrQuality;
         }
 
-        internal static uint EnableVsrExplicitValue(uint current)
+        internal static uint VsrExplicitOverrideValue(uint current)
         {
-            return current | NvidiaUserOverrideBit | VsrEnabledBit;
+            // Keep the override active even when explicitly selecting quality 0 (off).
+            return current | NvidiaUserOverrideBit | 1u;
         }
 
         internal static uint DisableVsrValue(uint current)
         {
-            return current & ~VsrEnabledBit;
+            return 0;
         }
 
-        internal static uint DisableVsrExplicitValue(uint current)
+        internal static bool TryReadVsrValue(object value, out bool enabled)
         {
-            return (current | NvidiaUserOverrideBit) & ~VsrEnabledBit;
+            enabled = false;
+            if (!(value is int quality) || quality < 0 || quality > 5)
+            {
+                return false;
+            }
+            enabled = quality != 0;
+            return true;
+        }
+
+        internal static bool TryReadVsrState(RegistryKey key, out bool enabled)
+        {
+            enabled = false;
+            object value = key.GetValue(NvidiaSuperResolutionValue);
+            return value != null
+                && key.GetValueKind(NvidiaSuperResolutionValue) == RegistryValueKind.DWord
+                && TryReadVsrValue(value, out enabled);
         }
 
         private static string FindChromePath()
@@ -915,9 +933,9 @@ namespace GuardCenter
                 {
                     return;
                 }
-                uint flags = ReadDword(key, NvidiaVideoFlagsValue, 0);
-                snapshot.VsrEnabled = (flags & VsrEnabledBit) != 0;
-                snapshot.VsrStateKnown = true;
+                bool enabled;
+                snapshot.VsrStateKnown = TryReadVsrState(key, out enabled);
+                snapshot.VsrEnabled = enabled;
             }
         }
 
@@ -961,18 +979,23 @@ namespace GuardCenter
                         return false;
                     }
 
-                    uint flags = ReadDword(key, NvidiaVideoFlagsValue, 0);
-                    uint explicitFlags = ReadDword(key, NvidiaVideoFlagsExplicitValue, 0);
-                    flags = enabled ? EnableVsrValue(flags) : DisableVsrValue(flags);
-                    explicitFlags = enabled
-                        ? EnableVsrExplicitValue(explicitFlags)
-                        : DisableVsrExplicitValue(explicitFlags);
-                    key.SetValue(NvidiaVideoFlagsValue, unchecked((int)flags), RegistryValueKind.DWord);
-                    key.SetValue(NvidiaVideoFlagsExplicitValue, unchecked((int)explicitFlags), RegistryValueKind.DWord);
+                    object currentValue = key.GetValue(NvidiaSuperResolutionValue);
+                    bool currentEnabled;
+                    if (currentValue != null && !TryReadVsrState(key, out currentEnabled))
+                    {
+                        error = "The NVIDIA SuperResolution setting has an unrecognized format or quality value.";
+                        return false;
+                    }
+                    uint quality = currentValue == null ? 0 : unchecked((uint)(int)currentValue);
+                    quality = enabled ? EnableVsrValue(quality) : DisableVsrValue(quality);
+                    uint explicitFlags = ReadDword(key, NvidiaSuperResolutionExplicitValue, 0);
+                    explicitFlags = VsrExplicitOverrideValue(explicitFlags);
+                    key.SetValue(NvidiaSuperResolutionValue, unchecked((int)quality), RegistryValueKind.DWord);
+                    key.SetValue(NvidiaSuperResolutionExplicitValue, unchecked((int)explicitFlags), RegistryValueKind.DWord);
                     key.Flush();
 
-                    uint verified = ReadDword(key, NvidiaVideoFlagsValue, 0);
-                    if (((verified & VsrEnabledBit) != 0) != enabled)
+                    bool verifiedEnabled;
+                    if (!TryReadVsrState(key, out verifiedEnabled) || verifiedEnabled != enabled)
                     {
                         error = "The NVIDIA VSR flag failed read-back verification.";
                         return false;

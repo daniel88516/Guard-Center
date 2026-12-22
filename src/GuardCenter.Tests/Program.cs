@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace GuardCenter.Tests
 {
@@ -17,6 +18,78 @@ namespace GuardCenter.Tests
         [STAThread]
         private static int Main(string[] args)
         {
+            if (args.Length >= 1 && args[0] == "vsr-guard-live-status")
+            {
+                object snapshot;
+                if (args.Length == 2)
+                {
+                    Assembly packaged = Assembly.LoadFile(Path.GetFullPath(args[1]));
+                    Type module = packaged.GetType("GuardCenter.VsrGuardModule", true);
+                    snapshot = module.GetMethod("Refresh").Invoke(Activator.CreateInstance(module, true), null);
+                }
+                else
+                {
+                    snapshot = new VsrGuardModule().Refresh();
+                }
+                string json = System.Text.Json.JsonSerializer.Serialize(snapshot, snapshot.GetType(),
+                    new System.Text.Json.JsonSerializerOptions { IncludeFields = true });
+                Console.WriteLine(json);
+                Run("live NVIDIA Super Resolution is detected as configured", delegate
+                {
+                    using (var document = System.Text.Json.JsonDocument.Parse(json))
+                    {
+                        AssertTrue(document.RootElement.GetProperty("VsrStateKnown").GetBoolean(),
+                            "the active adapter has a readable SuperResolution setting");
+                        AssertTrue(document.RootElement.GetProperty("VsrEnabled").GetBoolean(),
+                            "VSR enabled in NVIDIA Control Panel is detected as enabled");
+                        AssertTrue(document.RootElement.GetProperty("IsReady").GetBoolean(),
+                            "the configured Chrome and NVIDIA requirements are ready");
+                    }
+                });
+                return failures == 0 ? 0 : 1;
+            }
+            if (args.Length == 2 && args[0] == "uac-guard-package-test")
+            {
+                Run("published portable package contains a verified offline installer and standalone host", delegate
+                {
+                    string assemblyPath = Path.GetFullPath(args[1]);
+                    Assembly packaged = Assembly.LoadFile(assemblyPath);
+                    using (Stream resource = packaged.GetManifestResourceStream("GuardCenter.Assets.gsudo.setup.x64.msi"))
+                    using (var buffer = new MemoryStream())
+                    {
+                        AssertTrue(resource != null, "published application embeds gsudo");
+                        resource.CopyTo(buffer);
+                        AssertTrue(UacGuardModule.IsOfficialGsudoInstaller(buffer.ToArray()), "published MSI hash matches official release");
+                    }
+                    string folder = Path.GetDirectoryName(assemblyPath);
+                    AssertTrue(File.Exists(Path.Combine(folder, "coreclr.dll")), "application carries its .NET runtime");
+                    AssertTrue(new FileInfo(Path.Combine(folder, "GuardCenter.UacGuardHost.exe")).Length > 10000000,
+                        "protected host is the standalone executable, not the development apphost");
+                    AssertTrue(File.Exists(Path.Combine(folder, "Assets", "UACGuard", "NOTICE.md")), "third-party license ships in the package");
+                    AssertTrue(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(assemblyPath)))
+                        == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(
+                            Path.Combine(folder, "GuardCenter.UacGuardHost.core.dll")))), "protected host carries the same tested application core");
+                });
+                return failures == 0 ? 0 : 1;
+            }
+            if (args.Length > 0 && args[0] == "uac-guard-initialize-live-test")
+            {
+                UacGuardActionResult result = new UacGuardModule()
+                    .InitializeForCurrentComputerAsync(UacGuardModule.CodexProcessMode).GetAwaiter().GetResult();
+                Console.WriteLine((result.Success ? "[PASS] " : "[FAIL] ") + result.Message);
+                return result.Success ? 0 : 1;
+            }
+            if (args.Length == 2 && args[0] == "uac-guard-installer-file-test")
+            {
+                byte[] payload = File.ReadAllBytes(args[1]);
+                Run("official gsudo MSI matches the pinned release hash", delegate
+                {
+                    AssertTrue(UacGuardModule.IsOfficialGsudoInstaller(payload), "official release is accepted");
+                    payload[payload.Length / 2] ^= 1;
+                    AssertFalse(UacGuardModule.IsOfficialGsudoInstaller(payload), "modified installer is rejected");
+                });
+                return failures == 0 ? 0 : 1;
+            }
             if (args.Length > 0 && string.Equals(args[0], "uac-guard-gsudo-live-test", StringComparison.OrdinalIgnoreCase))
             {
                 UacGuardActionResult result = new UacGuardModule().StartGsudoSessionAsync().GetAwaiter().GetResult();
@@ -58,6 +131,9 @@ namespace GuardCenter.Tests
             }
             if (args.Length > 0 && string.Equals(args[0], "uac-guard-test", StringComparison.OrdinalIgnoreCase))
             {
+                Run("new PC initializes from the bundled installer without winget or network", UacGuardOfflineBootstrap);
+                Run("UAC Guard selects the desktop server among independent integrations",
+                    UacGuardSelectsDesktopServer);
                 Run("UAC Guard automatic authorization readiness", UacGuardAutomaticAuthorizationReadiness);
                 Run("UAC Guard one-click setup uses pinned non-interactive gsudo package",
                     UacGuardOneClickSetupUsesPinnedGsudoPackage);
@@ -172,10 +248,21 @@ namespace GuardCenter.Tests
             {
                 return TestPowerRequestLive(args);
             }
+            if (args.Length > 0 && string.Equals(args[0], "power-mode-tests", StringComparison.OrdinalIgnoreCase))
+            {
+                Run("power mode defaults", PowerModeRecommendations);
+                Run("power mode validation", PowerModeProfileValidation);
+                Run("power mode persistence", PowerModesSettingsRoundtrip);
+                Run("power mode IPC", PowerModeIpcRoundtrip);
+                if (failures == 0) Console.WriteLine("All power mode tests passed.");
+                return failures == 0 ? 0 : 1;
+            }
             Run("application paths follow the current runtime directory", ApplicationPathsFollowRuntimeDirectory);
             Run("startup shortcut validation rejects stale portable paths",
                 StartupShortcutValidationRejectsStalePortablePaths);
             Run("UAC Guard automatic authorization readiness", UacGuardAutomaticAuthorizationReadiness);
+            Run("UAC Guard selects the desktop server among independent integrations",
+                UacGuardSelectsDesktopServer);
             Run("UAC Guard one-click setup uses pinned non-interactive gsudo package",
                 UacGuardOneClickSetupUsesPinnedGsudoPackage);
             Run("corrupted profile falls back", CorruptedProfileFallsBack);
@@ -227,7 +314,8 @@ namespace GuardCenter.Tests
                 ModuleNavigationInsertionAndScrolling);
             Run("VSR Guard preserves GPU preference fields", VsrGuardPreservesGpuPreferenceFields);
             Run("VSR Guard reads Chrome acceleration state", VsrGuardReadsChromeAccelerationState);
-            Run("VSR Guard preserves unrelated NVIDIA RTX Video flags", VsrGuardPreservesNvidiaFlags);
+            Run("VSR Guard reads the NVIDIA quality setting independently of indicators", VsrGuardReadsNvidiaQuality);
+            Run("VSR Guard preserves NVIDIA quality when enabling", VsrGuardPreservesNvidiaQuality);
             Run("link guard rules round trip every independent option",
                 LinkGuardRulesRoundTrip);
             Run("link guard rejects duplicate reverse and self links",
@@ -335,6 +423,10 @@ namespace GuardCenter.Tests
             Run("power guard resume reapplies or expires requests", PowerGuardResumeReappliesOrExpires);
             Run("power guard rapid toggles and disposal do not leak leases", PowerGuardRapidTogglesDoNotLeak);
             Run("power request interop layout matches Windows ABI", PowerRequestInteropLayoutMatchesAbi);
+            Run("power mode recommendations preserve GPU and CPU dynamic performance", PowerModeRecommendations);
+            Run("power mode settings validate safe configuration", PowerModeProfileValidation);
+            Run("power mode preferences persist without activating Windows plans", PowerModesSettingsRoundtrip);
+            Run("power mode IPC replies with the requested state", PowerModeIpcRoundtrip);
 
             if (failures == 0)
             {
@@ -344,6 +436,94 @@ namespace GuardCenter.Tests
 
             Console.WriteLine(failures + " test(s) failed.");
             return 1;
+        }
+
+        private static void PowerModeRecommendations()
+        {
+            var server = PowerModeProfile.Recommended(PowerModeNames.Server);
+            var balanced = PowerModeProfile.Recommended(PowerModeNames.Balanced);
+            var performance = PowerModeProfile.Recommended(PowerModeNames.Performance);
+            AssertEqual(3, server.DisplayMinutes, "server turns display off after 3 minutes");
+            AssertEqual(0, server.SleepMinutes, "server never idles to sleep");
+            AssertEqual(0, server.HibernateMinutes, "server never automatically hibernates");
+            AssertEqual(100, server.ProcessorMaxPercent, "server keeps full CPU performance");
+            AssertEqual(-1, server.ProcessorMinPercent, "server keeps CPU low-idle clocks available");
+            AssertEqual(60, balanced.SleepMinutes, "balanced sleeps in one hour");
+            AssertEqual(60, performance.SleepMinutes, "performance sleeps in one hour");
+            AssertEqual(20, performance.EnergyPreference, "performance prioritizes responsiveness via EPP");
+        }
+
+        private static void PowerModeProfileValidation()
+        {
+            string error;
+            var server = PowerModeProfile.Recommended(PowerModeNames.Server);
+            AssertTrue(PowerModeProfile.IsValid(server, out error), "recommended server profile valid");
+            server.ProcessorMinPercent = 90;
+            server.ProcessorMaxPercent = 50;
+            AssertFalse(PowerModeProfile.IsValid(server, out error), "cannot exceed max CPU bound");
+            server = PowerModeProfile.Recommended(PowerModeNames.Server);
+            server.SleepMinutes = -5;
+            AssertFalse(PowerModeProfile.IsValid(server, out error), "negative sleep invalid");
+            AssertEqual(PowerModeNames.Server, PowerModeNames.Normalize("SERVER"), "case-insensitive CLI mode");
+            AssertTrue(PowerModeNames.Normalize("other") == null, "invalid mode rejected");
+        }
+
+        private static void PowerModesSettingsRoundtrip()
+        {
+            string temp = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+                "guard-center-power-mode-test-" + Guid.NewGuid().ToString("N") + ".ini");
+            try
+            {
+                var settings = new AppSettings();
+                var modes = settings.PowerGuard.Modes;
+                modes.Enabled = true;
+                modes.Selected = PowerModeNames.Server;
+                modes.StartupDefault = PowerModeNames.Server;
+                modes.Server.DisplayMinutes = 5;
+                modes.Balanced.SleepMinutes = 60;
+                modes.Performance.EnergyPreference = 10;
+                var store = new SettingsStore(temp);
+                store.Save(settings);
+                var restored = store.Load().PowerGuard.Modes;
+                AssertTrue(restored.Enabled, "power modes remain enabled");
+                AssertEqual(PowerModeNames.Server, restored.Selected, "selected mode persisted");
+                AssertEqual(PowerModeNames.Server, restored.StartupDefault, "startup mode persisted");
+                AssertEqual(5, restored.Server.DisplayMinutes, "custom display timeout persisted");
+                AssertEqual(60, restored.Balanced.SleepMinutes, "balanced timeout persisted");
+                AssertEqual(10, restored.Performance.EnergyPreference, "custom EPP persisted");
+            }
+            finally
+            {
+                if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp);
+            }
+        }
+
+        private static void PowerModeIpcRoundtrip()
+        {
+            string testPipe = "GuardCenter.PowerModes.Test." + Guid.NewGuid().ToString("N");
+            using (var server = new PowerModeIpcServer(delegate(PowerModeIpcMessage request)
+            {
+                return new PowerModeIpcReply
+                {
+                    Success = request.Action == "status",
+                    Message = "OK",
+                    Mode = PowerModeNames.Server,
+                    DefaultMode = PowerModeNames.Server
+                };
+            }, testPipe))
+            {
+                server.Start();
+                PowerModeIpcReply reply;
+                string error;
+                AssertTrue(PowerModeIpcServer.TrySend(
+                    new PowerModeIpcMessage { Action = "status" }, testPipe, out reply, out error),
+                    "local pipe request completes: " + error);
+                AssertEqual(PowerModeNames.Server, reply.Mode, "IPC mode is returned");
+                AssertEqual(PowerModeNames.Server, reply.DefaultMode, "IPC default returned");
+                AssertFalse(PowerModeIpcServer.TrySend(
+                    new PowerModeIpcMessage { Action = "obsolete-command" }, testPipe, out reply, out error),
+                    "unsupported IPC command is rejected");
+            }
         }
 
         private static NativeWindowProc gameHelperProbeWindowProc;
@@ -2073,8 +2253,71 @@ namespace GuardCenter.Tests
             AssertFalse(status.IsReady, "missing required gsudo engine invalidates UAC Guard");
         }
 
+        private static void UacGuardSelectsDesktopServer()
+        {
+            const string desktop = @"C:\Program Files\WindowsApps\OpenAI.Codex_26.1013_x64\app\ChatGPT.exe";
+            var gui = new UacGuardProcessInfo
+            {
+                ProcessId = 100, Name = "ChatGPT.exe", ExecutablePath = desktop,
+                CommandLine = "\"" + desktop + "\""
+            };
+            var desktopServer = new UacGuardProcessInfo
+            {
+                ProcessId = 200, ParentProcessId = 100, Name = "codex.exe",
+                ExecutablePath = @"C:\Users\test\AppData\Local\OpenAI\Codex\bin\hash\codex.exe",
+                CommandLine = "codex.exe -c features.code_mode_host=true app-server --analytics-default-enabled",
+                StartTimeUtc = new DateTime(2026, 10, 16, 1, 0, 0, DateTimeKind.Utc)
+            };
+            var tunnelServer = new UacGuardProcessInfo
+            {
+                ProcessId = 300, ParentProcessId = 999, Name = "codex.exe",
+                CommandLine = "codex app-server", StartTimeUtc = desktopServer.StartTimeUtc.AddHours(10)
+            };
+            var automationServer = new UacGuardProcessInfo
+            {
+                ProcessId = 400, ParentProcessId = 998, Name = "codex.exe",
+                CommandLine = "codex.exe app-server --listen stdio://",
+                StartTimeUtc = desktopServer.StartTimeUtc.AddHours(5)
+            };
+            var processes = new List<UacGuardProcessInfo> { gui, desktopServer, tunnelServer, automationServer };
+            AssertEqual(200, UacGuardModule.SelectCodexAppServerProcessId(processes, desktop),
+                "newer tunnel and automation servers cannot steal the desktop authorization");
+            processes.Remove(gui);
+            AssertEqual(0, UacGuardModule.SelectCodexAppServerProcessId(processes, desktop),
+                "without the desktop app, independent servers do not receive authorization");
+            processes.Add(gui);
+            gui.ExecutablePath = @"C:\Unrelated\ChatGPT.exe";
+            AssertEqual(0, UacGuardModule.SelectCodexAppServerProcessId(processes, desktop),
+                "the parent must be the installed Codex desktop executable");
+            gui.ExecutablePath = desktop;
+            gui.CommandLine += " --type=renderer";
+            AssertEqual(0, UacGuardModule.SelectCodexAppServerProcessId(processes, desktop),
+                "an Electron renderer is not the desktop main process");
+            gui.CommandLine = "\"" + desktop + "\"";
+            desktopServer.CommandLine = "codex exec-server --remote https://example.test";
+            AssertEqual(0, UacGuardModule.SelectCodexAppServerProcessId(processes, desktop),
+                "the desktop exec-server is not an app-server");
+            desktopServer.CommandLine = "codex --app-server";
+            AssertEqual(0, UacGuardModule.SelectCodexAppServerProcessId(processes, desktop),
+                "a similarly named option does not count as the app-server command");
+            desktopServer.CommandLine = "codex \"app-server\" --listen stdio://";
+            AssertEqual(200, UacGuardModule.SelectCodexAppServerProcessId(processes, desktop),
+                "a quoted app-server argument is recognized");
+            processes.Add(new UacGuardProcessInfo
+            {
+                ProcessId = 201, ParentProcessId = 100, Name = "codex.exe",
+                CommandLine = "codex app-server", StartTimeUtc = desktopServer.StartTimeUtc.AddMinutes(1)
+            });
+            AssertEqual(201, UacGuardModule.SelectCodexAppServerProcessId(processes, desktop),
+                "a restarted desktop server replaces the older desktop PID");
+        }
+
         private static void UacGuardOneClickSetupUsesPinnedGsudoPackage()
         {
+            AssertFalse(UacGuardModule.IsOfficialGsudoInstaller(null), "missing installer is rejected");
+            AssertFalse(UacGuardModule.IsOfficialGsudoInstaller(Array.Empty<byte>()), "empty installer is rejected");
+            AssertFalse(UacGuardModule.IsOfficialGsudoInstaller(Encoding.UTF8.GetBytes("invalid installer")),
+                "untrusted installer is rejected");
             string arguments = UacGuardModule.GetGsudoWingetInstallArguments();
             AssertTrue(arguments.IndexOf("--id gerardog.gsudo", StringComparison.OrdinalIgnoreCase) >= 0,
                 "one-click setup requests the official gsudo package id");
@@ -2087,6 +2330,51 @@ namespace GuardCenter.Tests
                     && arguments.IndexOf("--accept-package-agreements", StringComparison.OrdinalIgnoreCase) >= 0
                     && arguments.IndexOf("--accept-source-agreements", StringComparison.OrdinalIgnoreCase) >= 0,
                 "one-click setup is fully non-interactive after the single UAC approval");
+        }
+
+        private static void UacGuardOfflineBootstrap()
+        {
+            byte[] bundled = UacGuardModule.ReadBundledGsudoInstaller();
+            AssertTrue(UacGuardModule.IsOfficialGsudoInstaller(bundled),
+                "the actual application assembly contains the complete official MSI");
+            bool installed = false;
+            int installs = 0;
+            Func<Task> noNetwork = () => throw new InvalidOperationException("No winget or network on this new PC");
+            UacGuardModule.EnsureGsudoInstalledCoreAsync(() => installed, () => bundled, payload =>
+            {
+                AssertTrue(UacGuardModule.IsOfficialGsudoInstaller(payload), "only verified MSI reaches the installer");
+                installs++;
+                installed = true;
+                return Task.CompletedTask;
+            }, noNetwork).GetAwaiter().GetResult();
+            AssertTrue(installed && installs == 1, "clean PC installs exactly once without online dependencies");
+
+            UacGuardModule.EnsureGsudoInstalledCoreAsync(() => installed,
+                () => throw new Exception("installed PC must not extract the MSI"),
+                payload => throw new Exception("installed PC must not reinstall"), noNetwork).GetAwaiter().GetResult();
+
+            byte[] corrupted = (byte[])bundled.Clone();
+            corrupted[corrupted.Length / 2] ^= 1;
+            bool rejected = false;
+            try
+            {
+                UacGuardModule.EnsureGsudoInstalledCoreAsync(() => false, () => corrupted,
+                    payload => throw new Exception("corrupt MSI must not execute"), noNetwork).GetAwaiter().GetResult();
+            }
+            catch (InvalidDataException) { rejected = true; }
+            AssertTrue(rejected, "corrupt embedded payload fails before execution or any online fallback");
+
+            bool failedPostCheck = false;
+            try
+            {
+                UacGuardModule.EnsureGsudoInstalledCoreAsync(() => false, () => bundled,
+                    payload => Task.CompletedTask, noNetwork).GetAwaiter().GetResult();
+            }
+            catch (InvalidOperationException exception)
+            {
+                failedPostCheck = exception.Message.Contains("安裝後檢查未通過");
+            }
+            AssertTrue(failedPostCheck, "installer exit alone is insufficient if gsudo is still missing");
         }
 
         private static void ApplicationPathsFollowRuntimeDirectory()
@@ -3341,8 +3629,8 @@ namespace GuardCenter.Tests
             try
             {
                 var settings = new AppSettings();
-                AssertFalse(settings.Audio.ZeroOnEnable,
-                    "zero-on-enable is opt-in for existing installations");
+                AssertTrue(settings.Audio.ZeroOnEnable,
+                    "zero-on-enable is enabled by default");
 
                 settings.Audio.ZeroOnEnable = true;
                 var store = new SettingsStore(path);
@@ -3395,16 +3683,54 @@ namespace GuardCenter.Tests
             AssertFalse(enabled, "fallback disabled state remains false");
         }
 
-        private static void VsrGuardPreservesNvidiaFlags()
+        private static void VsrGuardReadsNvidiaQuality()
         {
-            AssertEqual(0x00000101u, VsrGuardModule.EnableVsrValue(0x00000100u),
-                "enabling VSR preserves the unrelated RTX Video HDR bit");
-            AssertEqual(0x80000101u, VsrGuardModule.EnableVsrExplicitValue(0x00000100u),
-                "the explicit user override adds required VSR bits without clearing existing flags");
-            AssertEqual(0x00000100u, VsrGuardModule.DisableVsrValue(0x00000101u),
-                "disabling VSR clears only the VSR bit");
-            AssertEqual(0x80000100u, VsrGuardModule.DisableVsrExplicitValue(0x00000101u),
-                "the explicit user override remains present when VSR is disabled");
+            string path = @"Software\GuardCenter.Tests\Vsr-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(path))
+                {
+                    bool enabled;
+                    AssertFalse(VsrGuardModule.TryReadVsrState(key, out enabled), "missing setting is unknown");
+                    key.SetValue("_User_Global_VAL_RTXVideoFlags", 0x101);
+                    AssertFalse(VsrGuardModule.TryReadVsrState(key, out enabled),
+                        "indicator flags alone cannot establish whether VSR is enabled");
+                    for (int quality = 0; quality <= 5; quality++)
+                    {
+                        key.SetValue(VsrGuardModule.NvidiaSuperResolutionValue, quality);
+                        AssertTrue(VsrGuardModule.TryReadVsrState(key, out enabled), "known quality is readable");
+                        AssertEqual(quality != 0, enabled, "all manual and automatic qualities enable VSR");
+                    }
+                    key.DeleteValue("_User_Global_VAL_RTXVideoFlags");
+                    key.SetValue(VsrGuardModule.NvidiaSuperResolutionValue, 3);
+                    AssertTrue(VsrGuardModule.TryReadVsrState(key, out enabled),
+                        "quality 3 without RTXVideoFlags reproduces the reported machine configuration");
+                    AssertTrue(enabled, "quality 3 is enabled without indicator flags");
+                    key.SetValue(VsrGuardModule.NvidiaSuperResolutionValue, 4);
+                    AssertTrue(VsrGuardModule.TryReadVsrState(key, out enabled), "quality 4 is readable");
+                    AssertTrue(enabled, "even quality values must not be tested as a bit mask");
+                    key.SetValue(VsrGuardModule.NvidiaSuperResolutionValue, 6);
+                    AssertFalse(VsrGuardModule.TryReadVsrState(key, out enabled), "future unknown quality is unknown");
+                    key.SetValue(VsrGuardModule.NvidiaSuperResolutionValue, "3");
+                    AssertFalse(VsrGuardModule.TryReadVsrState(key, out enabled), "a malformed registry value is unknown");
+                }
+            }
+            finally
+            {
+                Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(path, false);
+            }
+        }
+
+        private static void VsrGuardPreservesNvidiaQuality()
+        {
+            for (uint quality = 1; quality <= 5; quality++)
+            {
+                AssertEqual(quality, VsrGuardModule.EnableVsrValue(quality), "enabling preserves the selected quality");
+                AssertEqual(0u, VsrGuardModule.DisableVsrValue(quality), "disabling selects quality 0");
+            }
+            AssertEqual(3u, VsrGuardModule.EnableVsrValue(0), "enabling an unset quality selects quality 3");
+            AssertEqual(0x80000001u, VsrGuardModule.VsrExplicitOverrideValue(0), "explicit override selects the user value");
+            AssertEqual(0x80000101u, VsrGuardModule.VsrExplicitOverrideValue(0x100), "unrelated override bits are preserved");
         }
 
         private static void ModuleNavigationInsertionAndScrolling()
