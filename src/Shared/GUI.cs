@@ -1701,6 +1701,7 @@ namespace GuardCenter
             new Dictionary<string, Border>(StringComparer.OrdinalIgnoreCase);
         private DispatcherTimer moduleAutoScrollTimer;
         private DispatcherTimer focusedRefreshTimer;
+        private bool appGuardActionRunning;
         private Border moduleInsertionIndicator;
         private Button moduleDraggedButton;
         private string moduleDraggedId = string.Empty;
@@ -4142,9 +4143,24 @@ namespace GuardCenter
             return CreateResponsiveButtonGrid(buttons);
         }
 
-        private void RunAppGuardAction(AppCatalogItem app, AppActionType action)
+        private async void RunAppGuardAction(AppCatalogItem app, AppActionType action)
         {
-            if (action == AppActionType.Terminate)
+            if (appGuardActionRunning)
+            {
+                return;
+            }
+
+            if (action == AppActionType.Restart)
+            {
+                MessageBoxResult confirmRestart = System.Windows.MessageBox.Show(
+                    "Close this app and start it again? Unsaved work in it is lost." + Environment.NewLine + Environment.NewLine + app.TargetPath,
+                    "Restart app", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (confirmRestart != MessageBoxResult.Yes)
+                {
+                    return;
+                }
+            }
+            else if (action == AppActionType.Terminate)
             {
                 MessageBoxResult confirmTerminate = System.Windows.MessageBox.Show(
                     "Terminate running process(es) that exactly match this executable path?" + Environment.NewLine + Environment.NewLine + app.TargetPath,
@@ -4165,7 +4181,30 @@ namespace GuardCenter
                 }
             }
 
-            AppActionResult result = controller.ExecuteAppGuardAction(app, action);
+            AppActionResult result;
+            appGuardActionRunning = true;
+            try
+            {
+                // Closing an app can take seconds, and the window must stay usable meanwhile.
+                result = action == AppActionType.Restart || action == AppActionType.Terminate
+                    ? await Task.Run(delegate { return controller.ExecuteAppGuardAction(app, action); })
+                    : controller.ExecuteAppGuardAction(app, action);
+            }
+            catch (Exception ex)
+            {
+                // An exception that leaves an async void method would close Guard Center.
+                result = AppActionResult.Fail(ex.Message);
+            }
+            finally
+            {
+                appGuardActionRunning = false;
+            }
+
+            if (audioRefreshClosed)
+            {
+                return;
+            }
+
             StatusTextBlock.Text = result.Message;
             if (!result.Success && !result.Cancelled)
             {
@@ -4173,7 +4212,10 @@ namespace GuardCenter
             }
 
             appGuardExpandedDetail = null;
-            RenderAppGuardPage();
+            if (selectedModuleIndex == 4)
+            {
+                RenderAppGuardPage();
+            }
         }
 
         internal void HandleAppActionRequest(AppActionRequest request)
