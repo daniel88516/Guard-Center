@@ -56,6 +56,7 @@ Guard Center 是一套專為 Windows 設計的桌面系統工具，將日常使�
 - UAC Guard
 - VSR Guard
 - GPU Guard
+- Health Guard
 
 Guard Center 採用 **C# / .NET 10 / WPF** 開發。
 
@@ -875,6 +876,19 @@ GPU Guard 記錄 NVIDIA 顯示卡驅動的重置與錯誤，並在記憶體快�
 
 GPU Guard 只負責記錄與提醒，不會修改驅動設定，也不會修復驅動。
 各程式的 VRAM 用量取自 Windows 的 `Local Usage` 計數器，因為 `Dedicated Usage` 的各程式數值[可能不正確](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/gpu-process-memory-counters-report-wrong-value)。
+
+---
+
+# Health Guard
+
+Windows 會把許多問題只寫進系統記錄，平常不會有人看到。Health Guard 用白話列出這些問題，發生嚴重問題時主動通知。
+
+- **近 60 天的問題**：不正常重新啟動與藍畫面、硬體錯誤、磁碟錯誤、網路連接埠不足、虛擬記憶體不足、還原點被刪除、裝置記憶體存取錯誤，以及韌體造成的處理器降速。
+- **通知**：只通知重新啟動、硬體、磁碟與連接埠問題，同一種問題 12 小時內最多一次。Guard Center 沒有執行時發生的當機，會在下次啟動時通知。
+- **網路連接埠**：Windows 回報連接埠不足時，記下當時的用量與用量最多的程式；用量達到一半以上才通知。
+- **不輪詢**：有符合的事件時由 Windows 主動通知，其餘時間不執行任何工作。
+
+Health Guard 只負責讀取與回報，不會修復任何東西。上次執行時間與連接埠用量存於 `Shared\health-guard.json`。
 
 ---
 

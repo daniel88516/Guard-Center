@@ -18,17 +18,6 @@ namespace GuardCenter
         public int VramWarningPercent = 95;
     }
 
-    internal sealed class GpuGuardNotificationEventArgs : EventArgs
-    {
-        public GpuGuardNotificationEventArgs(string title, string message)
-        {
-            Title = title;
-            Message = message;
-        }
-
-        public string Title { get; private set; }
-        public string Message { get; private set; }
-    }
 
     // Warns after two consecutive high samples, then stays quiet until usage has dropped and the
     // cooldown has passed.
@@ -99,7 +88,7 @@ namespace GuardCenter
         private string startError = string.Empty;
 
         public event EventHandler StatusChanged;
-        public event EventHandler<GpuGuardNotificationEventArgs> NotificationRequested;
+        public event EventHandler<GuardNotificationEventArgs> NotificationRequested;
 
         public GpuGuardModule(GpuGuardSettings settings)
             : this(settings, new WindowsGpuEventSource(), new WindowsGpuTelemetry(),
@@ -468,10 +457,10 @@ namespace GuardCenter
         private void RaiseNotification(string title, string message)
         {
             AppLog.Write("GPU Guard", title + " " + message);
-            EventHandler<GpuGuardNotificationEventArgs> handler = NotificationRequested;
+            EventHandler<GuardNotificationEventArgs> handler = NotificationRequested;
             if (handler != null)
             {
-                handler(this, new GpuGuardNotificationEventArgs(title, message));
+                handler(this, new GuardNotificationEventArgs(title, message));
             }
         }
 

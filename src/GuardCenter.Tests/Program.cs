@@ -147,6 +147,7 @@ namespace GuardCenter.Tests
             if (args.Length > 0 && string.Equals(args[0], "resident-cost-test", StringComparison.OrdinalIgnoreCase))
             {
                 RunResidentCostTests();
+                RunHealthGuardTests();
                 return failures == 0 ? 0 : 1;
             }
             int crashedProcessId;
@@ -161,7 +162,11 @@ namespace GuardCenter.Tests
             }
             if (args.Length == 2 && string.Equals(args[0], "gpu-guard-page-snapshot", StringComparison.OrdinalIgnoreCase))
             {
-                return RunGpuGuardPageSnapshot(args[1]);
+                return RunGuardPageSnapshot(args[1], false);
+            }
+            if (args.Length == 2 && string.Equals(args[0], "health-guard-page-snapshot", StringComparison.OrdinalIgnoreCase))
+            {
+                return RunGuardPageSnapshot(args[1], true);
             }
             if (args.Length > 0 && string.Equals(args[0], "gpu-guard-live-test", StringComparison.OrdinalIgnoreCase))
             {
@@ -287,6 +292,7 @@ namespace GuardCenter.Tests
             }
             RunStabilityAndGpuGuardTests();
             RunResidentCostTests();
+            RunHealthGuardTests();
             Run("application paths follow the current runtime directory", ApplicationPathsFollowRuntimeDirectory);
             Run("startup shortcut validation rejects stale portable paths",
                 StartupShortcutValidationRejectsStalePortablePaths);
@@ -3637,7 +3643,7 @@ namespace GuardCenter.Tests
                     "Microsoft width setting backup persists");
                 AssertTrue(loaded.Keyboard.ShiftSpaceAsusBackupCaptured,
                     "ASUS width backup marker persists");
-                AssertEqual("power-guard,display-guard,vsr-guard,gpu-guard,app-guard,link-guard,game-helper,keyboard,device,audio,uac-guard",
+                AssertEqual("power-guard,display-guard,vsr-guard,gpu-guard,health-guard,app-guard,link-guard,game-helper,keyboard,device,audio,uac-guard",
                     loaded.Layout.ModuleOrder,
                     "module navigation order persists and inserts new guards beside their related modules");
                 AssertEqual(settings.Appearance.CustomIconPath, loaded.Appearance.CustomIconPath,
@@ -3680,7 +3686,7 @@ namespace GuardCenter.Tests
 
         private static void ModuleNavigationOrderNormalizes()
         {
-            const string expected = "power-guard,audio,device,keyboard,game-helper,app-guard,link-guard,display-guard,vsr-guard,gpu-guard,uac-guard";
+            const string expected = "power-guard,audio,device,keyboard,game-helper,app-guard,link-guard,display-guard,vsr-guard,gpu-guard,health-guard,uac-guard";
             string normalized = ModuleNavigationOrder.Normalize(
                 " power-guard,unknown,AUDIO,power-guard,audio ");
             AssertEqual(expected, normalized,
@@ -4009,7 +4015,8 @@ namespace GuardCenter.Tests
                     "cursor moves over the test Slider");
                 System.Windows.Input.Mouse.Synchronize();
                 AssertTrue(PumpUntil(delegate { return slider.IsMouseOver; }, 1500),
-                    "WPF reports the Slider as hovered");
+                    "WPF reports the Slider as hovered (window under the cursor: "
+                    + GetProcessNameUnderCursor() + "; an open Start menu covers the test window)");
 
                 double originalOffset = scrollViewer.VerticalOffset;
                 var args = new System.Windows.Input.MouseWheelEventArgs(
@@ -4055,6 +4062,24 @@ namespace GuardCenter.Tests
                 SetCursorPos(originalCursor.X, originalCursor.Y);
                 window.Close();
                 PumpFor(20);
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr WindowFromPoint(TestNativePoint point);
+
+        private static string GetProcessNameUnderCursor()
+        {
+            TestNativePoint point;
+            uint processId;
+            if (!GetCursorPos(out point)
+                || GetWindowThreadProcessId(WindowFromPoint(point), out processId) == 0)
+            {
+                return "none";
+            }
+            using (Process process = Process.GetProcessById((int)processId))
+            {
+                return process.ProcessName;
             }
         }
 

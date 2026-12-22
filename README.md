@@ -56,6 +56,7 @@ It currently includes:
 - UAC Guard
 - VSR Guard
 - GPU Guard
+- Health Guard
 
 Guard Center is built with **C# / .NET 10 / WPF**.
 
@@ -727,6 +728,19 @@ GPU Guard records NVIDIA display driver resets and errors, and warns before memo
 
 GPU Guard only records and warns. It does not change driver settings or repair the driver.
 VRAM use per program comes from the Windows `Local Usage` counter, because the per-program `Dedicated Usage` counter can [report incorrect values](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/gpu-process-memory-counters-report-wrong-value).
+
+---
+
+# Health Guard
+
+Windows writes many problems only to the System log, where nobody sees them. Health Guard lists them in plain words and notifies you when a serious one happens.
+
+- **Problems from the last 60 days**: unexpected restarts and blue screens, hardware errors, disk errors, network port exhaustion, low virtual memory, deleted restore points, device memory access errors, and processor speed limits set by the firmware.
+- **Notifications**: only for restarts, hardware, disk and port problems, and at most once every 12 hours for each kind. A crash that happened while Guard Center was not running is reported at the next start.
+- **Network ports**: when Windows reports that no port is available, Health Guard records how many ports are in use and which programs use the most. It notifies you only when at least half of the ports are in use.
+- **No polling**: Windows calls Guard Center when a matching event is written. Nothing runs in between.
+
+Health Guard only reads and reports. It does not repair anything. The last time it ran and the port readings are saved in `Shared\health-guard.json`.
 
 ---
 

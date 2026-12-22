@@ -35,6 +35,7 @@ namespace GuardCenter
         private readonly DisplayGuardModule displayModule;
         private readonly VsrGuardModule vsrGuardModule;
         private readonly GpuGuardModule gpuGuardModule;
+        private readonly HealthGuardModule healthGuardModule;
         private readonly PowerGuardModule powerGuardModule;
         private readonly UacGuardModule uacGuardModule;
         private readonly AppActionIpcServer appActionIpcServer;
@@ -103,6 +104,7 @@ namespace GuardCenter
             displayModule = new DisplayGuardModule(settings.DisplayGuard, SaveSettings);
             vsrGuardModule = new VsrGuardModule();
             gpuGuardModule = new GpuGuardModule(settings.GpuGuard);
+            healthGuardModule = new HealthGuardModule(settings.HealthGuard);
             powerGuardModule = new PowerGuardModule(settings.PowerGuard);
             powerModeSchemes = new WindowsPowerModeSchemes(settings.PowerGuard.Modes, SaveSettings);
             powerModeIpcServer = new PowerModeIpcServer(HandlePowerModeIpc);
@@ -188,6 +190,14 @@ namespace GuardCenter
                 }
             };
             gpuGuardModule.NotificationRequested += GpuGuardModule_NotificationRequested;
+            healthGuardModule.StatusChanged += delegate
+            {
+                if (mainWindow != null)
+                {
+                    mainWindow.RefreshHealthGuardUi();
+                }
+            };
+            healthGuardModule.NotificationRequested += HealthGuardModule_NotificationRequested;
 
             applicationIcon = ApplicationIconService.LoadDrawingIcon(settings.Appearance.CustomIconPath);
             trayIcon = new Forms.NotifyIcon
@@ -231,6 +241,7 @@ namespace GuardCenter
             deviceGuardModule.Start();
             displayModule.Start();
             gpuGuardModule.StartAsync();
+            healthGuardModule.StartAsync();
             appActionIpcServer = new AppActionIpcServer(HandleAppActionRequest);
             appActionIpcServer.Start();
             powerModeIpcServer.Start();
@@ -1026,7 +1037,7 @@ namespace GuardCenter
             {
                 mainWindow = new MainWindow(this, settings, audioModule, audioMixerModule, deviceGuardModule,
                     keyboardModule, gameHelperModule, appGuardModule, linkGuardModule, displayModule,
-                    vsrGuardModule, gpuGuardModule, powerGuardModule);
+                    vsrGuardModule, gpuGuardModule, healthGuardModule, powerGuardModule);
                 mainWindow.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
                 {
                     if (!exiting)
@@ -1114,6 +1125,7 @@ namespace GuardCenter
             deviceGuardModule.Dispose();
             displayModule.Dispose();
             gpuGuardModule.Dispose();
+            healthGuardModule.Dispose();
             if (trayIcon.ContextMenuStrip != null)
             {
                 trayIcon.ContextMenuStrip.Dispose();
@@ -1414,9 +1426,24 @@ namespace GuardCenter
             trayIcon.ShowBalloonTip(timeoutMilliseconds, title, message, icon);
         }
 
-        private void GpuGuardModule_NotificationRequested(object sender, GpuGuardNotificationEventArgs e)
+        private void GpuGuardModule_NotificationRequested(object sender, GuardNotificationEventArgs e)
         {
-            Application.Current.Dispatcher.BeginInvoke(new Action(delegate
+            ShowGuardNotification(e, delegate(MainWindow window) { window.ShowGpuGuard(); });
+        }
+
+        private void HealthGuardModule_NotificationRequested(object sender, GuardNotificationEventArgs e)
+        {
+            ShowGuardNotification(e, delegate(MainWindow window) { window.ShowHealthGuard(); });
+        }
+
+        private void ShowGuardNotification(GuardNotificationEventArgs e, Action<MainWindow> openPage)
+        {
+            Application application = Application.Current;
+            if (application == null)
+            {
+                return;
+            }
+            application.Dispatcher.BeginInvoke(new Action(delegate
             {
                 if (!disposed)
                 {
@@ -1425,11 +1452,17 @@ namespace GuardCenter
                         ShowMainWindow();
                         if (mainWindow != null)
                         {
-                            mainWindow.ShowGpuGuard();
+                            openPage(mainWindow);
                         }
                     });
                 }
             }));
+        }
+
+        public void ApplyHealthGuardSettings()
+        {
+            SaveSettings();
+            healthGuardModule.ApplySettings();
         }
 
         public void ApplyGpuGuardSettings()
@@ -1588,6 +1621,7 @@ namespace GuardCenter
         private readonly DisplayGuardModule displayModule;
         private readonly VsrGuardModule vsrGuardModule;
         private readonly GpuGuardModule gpuGuardModule;
+        private readonly HealthGuardModule healthGuardModule;
         private readonly PowerGuardModule powerGuardModule;
         private readonly UacGuardModule uacGuardModule;
         private readonly List<DependentCard> audioDependentCards = new List<DependentCard>();
@@ -1685,6 +1719,7 @@ namespace GuardCenter
             DisplayGuardModule displayModule,
             VsrGuardModule vsrGuardModule,
             GpuGuardModule gpuGuardModule,
+            HealthGuardModule healthGuardModule,
             PowerGuardModule powerGuardModule)
         {
             this.controller = controller;
@@ -1699,6 +1734,7 @@ namespace GuardCenter
             this.displayModule = displayModule;
             this.vsrGuardModule = vsrGuardModule;
             this.gpuGuardModule = gpuGuardModule;
+            this.healthGuardModule = healthGuardModule;
             this.powerGuardModule = powerGuardModule;
             uacGuardModule = new UacGuardModule();
             audioMixerListState = new ProgressiveListState<AudioAppVolume>(settings.AudioMixer.AppsList,
@@ -2036,6 +2072,7 @@ namespace GuardCenter
             RegisterModuleNavigationButton(ModuleNavigationOrder.DisplayGuard, DisplayGuardNavButton);
             RegisterModuleNavigationButton(ModuleNavigationOrder.VsrGuard, VsrGuardNavButton);
             RegisterModuleNavigationButton(ModuleNavigationOrder.GpuGuard, GpuGuardNavButton);
+            RegisterModuleNavigationButton(ModuleNavigationOrder.HealthGuard, HealthGuardNavButton);
             RegisterModuleNavigationButton(ModuleNavigationOrder.PowerGuard, PowerGuardNavButton);
             RegisterModuleNavigationButton(ModuleNavigationOrder.UacGuard, UacGuardNavButton);
 
@@ -2568,6 +2605,10 @@ namespace GuardCenter
             {
                 RenderGpuGuardPage();
             }
+            else if (index == HealthGuardModuleIndex)
+            {
+                RenderHealthGuardPage();
+            }
 
             ContentScrollViewer.ScrollToTop();
             RefreshStatus();
@@ -2615,6 +2656,8 @@ namespace GuardCenter
                 selectedModuleIndex == 9);
             SetNavSelected(GpuGuardNavButton, GpuGuardNavIcon, GpuGuardNavIconTile,
                 selectedModuleIndex == GpuGuardModuleIndex);
+            SetNavSelected(HealthGuardNavButton, HealthGuardNavIcon, HealthGuardNavIconTile,
+                selectedModuleIndex == HealthGuardModuleIndex);
             SetNavSelected(PowerGuardNavButton, PowerGuardNavIcon, PowerGuardNavIconTile,
                 selectedModuleIndex == 6);
             SetNavSelected(UacGuardNavButton, UacGuardNavIcon, UacGuardNavIconTile,
@@ -2668,6 +2711,10 @@ namespace GuardCenter
             if (selectedModuleIndex == GpuGuardModuleIndex)
             {
                 return gpuGuardModule.StatusText;
+            }
+            if (selectedModuleIndex == HealthGuardModuleIndex)
+            {
+                return healthGuardModule.StatusText;
             }
 
             return audioMixerModule.StatusText + " | " + audioModule.StatusText;
@@ -10442,6 +10489,10 @@ namespace GuardCenter
             else if (selectedModuleIndex == GpuGuardModuleIndex)
             {
                 RenderGpuGuardPage();
+            }
+            else if (selectedModuleIndex == HealthGuardModuleIndex)
+            {
+                RenderHealthGuardPage();
             }
             else
             {

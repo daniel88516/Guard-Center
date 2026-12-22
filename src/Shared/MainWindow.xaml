@@ -536,6 +536,37 @@
                                 </Grid>
                             </Button>
 
+                            <Button x:Name="HealthGuardNavButton"
+                                    Margin="0,0,0,8"
+                                    Style="{StaticResource NavButtonStyle}"
+                                    Click="HealthGuardNavButton_Click">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border x:Name="HealthGuardNavIconTile"
+                                            Style="{StaticResource SidebarModuleIconTileStyle}">
+                                        <ui:SymbolIcon x:Name="HealthGuardNavIcon"
+                                                       Symbol="HeartPulse24"
+                                                       Style="{StaticResource SidebarModuleIconStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1"
+                                                Margin="12,0,0,0"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="Health Guard"
+                                                   FontSize="14"
+                                                   FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="Hidden system problems"
+                                                   Margin="0,4,0,0"
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource MutedBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+
                             <Button x:Name="PowerGuardNavButton"
                                     Margin="0,0,0,8"
                                     Style="{StaticResource NavButtonStyle}"

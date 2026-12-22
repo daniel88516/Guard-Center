@@ -25,6 +25,7 @@ namespace GuardCenter
         public PowerGuardSettings PowerGuard = new PowerGuardSettings();
         public UacGuardSettings UacGuard = new UacGuardSettings();
         public GpuGuardSettings GpuGuard = new GpuGuardSettings();
+        public HealthGuardSettings HealthGuard = new HealthGuardSettings();
         public AppearanceSettings Appearance = new AppearanceSettings();
         public UiLayoutSettings Layout = new UiLayoutSettings();
     }
@@ -86,11 +87,12 @@ namespace GuardCenter
         public const string DisplayGuard = "display-guard";
         public const string VsrGuard = "vsr-guard";
         public const string GpuGuard = "gpu-guard";
+        public const string HealthGuard = "health-guard";
         public const string PowerGuard = "power-guard";
         public const string UacGuard = "uac-guard";
         public const string Default = Audio + "," + Device + "," + Keyboard + "," + GameHelper + ","
             + AppGuard + "," + LinkGuard + "," + DisplayGuard + "," + VsrGuard + "," + GpuGuard + ","
-            + PowerGuard + "," + UacGuard;
+            + HealthGuard + "," + PowerGuard + "," + UacGuard;
 
         private static readonly string[] knownIds =
         {
@@ -103,6 +105,7 @@ namespace GuardCenter
             DisplayGuard,
             VsrGuard,
             GpuGuard,
+            HealthGuard,
             PowerGuard,
             UacGuard
         };
@@ -125,7 +128,8 @@ namespace GuardCenter
             {
                 if (string.Equals(knownIds[i], LinkGuard, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(knownIds[i], VsrGuard, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(knownIds[i], GpuGuard, StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(knownIds[i], GpuGuard, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(knownIds[i], HealthGuard, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -157,6 +161,14 @@ namespace GuardCenter
                     return string.Equals(id, VsrGuard, StringComparison.OrdinalIgnoreCase);
                 });
                 result.Insert(vsrGuardIndex < 0 ? result.Count : vsrGuardIndex + 1, GpuGuard);
+            }
+            if (seen.Add(HealthGuard))
+            {
+                int gpuGuardIndex = result.FindIndex(delegate(string id)
+                {
+                    return string.Equals(id, GpuGuard, StringComparison.OrdinalIgnoreCase);
+                });
+                result.Insert(gpuGuardIndex < 0 ? result.Count : gpuGuardIndex + 1, HealthGuard);
             }
             return result;
         }
@@ -405,6 +417,10 @@ namespace GuardCenter
             LoadPowerModeProfile(values, "PowerModes.Performance", modes.Performance);
             settings.UacGuard.AuthorizationMode = UacGuardModule.NormalizeAuthorizationMode(
                 GetString(values, "UacGuard.AuthorizationMode", settings.UacGuard.AuthorizationMode));
+            HealthGuardSettings health = settings.HealthGuard;
+            health.Enabled = GetBool(values, "HealthGuard.Enabled", health.Enabled);
+            health.NotifyProblems = GetBool(values, "HealthGuard.NotifyProblems", health.NotifyProblems);
+
             GpuGuardSettings gpu = settings.GpuGuard;
             gpu.Enabled = GetBool(values, "GpuGuard.Enabled", gpu.Enabled);
             gpu.NotifyDriverEvents = GetBool(values, "GpuGuard.NotifyDriverEvents", gpu.NotifyDriverEvents);
@@ -525,6 +541,8 @@ namespace GuardCenter
             SavePowerModeProfile(lines, "PowerModes.Performance", modes.Performance);
             lines.Add("UacGuard.AuthorizationMode="
                 + UacGuardModule.NormalizeAuthorizationMode(settings.UacGuard.AuthorizationMode));
+            lines.Add("HealthGuard.Enabled=" + settings.HealthGuard.Enabled);
+            lines.Add("HealthGuard.NotifyProblems=" + settings.HealthGuard.NotifyProblems);
             lines.Add("GpuGuard.Enabled=" + settings.GpuGuard.Enabled);
             lines.Add("GpuGuard.NotifyDriverEvents=" + settings.GpuGuard.NotifyDriverEvents);
             lines.Add("GpuGuard.WarnHighCommit=" + settings.GpuGuard.WarnHighCommit);

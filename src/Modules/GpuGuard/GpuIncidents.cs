@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.Eventing.Reader;
-using System.Globalization;
 using System.IO;
 using System.Text.Json;
 
@@ -162,8 +160,7 @@ namespace GuardCenter
             + "'] and (Level=1 or Level=2 or Level=3)) or (Provider[@Name='" + DisplayProvider
             + "'] and EventID=4101))";
 
-        private readonly bool replayExistingEvents;
-        private EventLogWatcher watcher;
+        private readonly WindowsSystemEventSource source;
 
         public WindowsGpuEventSource()
             : this(false)
@@ -172,88 +169,40 @@ namespace GuardCenter
 
         internal WindowsGpuEventSource(bool replayExistingEvents)
         {
-            this.replayExistingEvents = replayExistingEvents;
+            source = new WindowsSystemEventSource("GPU Guard", Selector, replayExistingEvents);
         }
 
         public List<GpuDriverEvent> ReadSince(TimeSpan age)
         {
-            string milliseconds = ((long)age.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
-            var query = new EventLogQuery("System", PathType.LogName, "*[System[" + Selector
-                + " and TimeCreated[timediff(@SystemTime) <= " + milliseconds + "]]]");
-            var result = new List<GpuDriverEvent>();
-            using (var reader = new EventLogReader(query))
-            {
-                for (EventRecord record = reader.ReadEvent(); record != null; record = reader.ReadEvent())
-                {
-                    using (record)
-                    {
-                        result.Add(Convert(record));
-                    }
-                }
-            }
-            return result;
+            return source.ReadSince(age).ConvertAll(new Converter<SystemEvent, GpuDriverEvent>(Convert));
         }
 
         public void Start(Action<GpuDriverEvent> received)
         {
-            Stop();
-            var query = new EventLogQuery("System", PathType.LogName, "*[System[" + Selector + "]]");
-            watcher = new EventLogWatcher(query, null, replayExistingEvents);
-            watcher.EventRecordWritten += delegate(object sender, EventRecordWrittenEventArgs e)
-            {
-                try
-                {
-                    if (e.EventRecord == null)
-                    {
-                        AppLog.WriteRepeating("GPU Guard", "watcher",
-                            "Driver event subscription reported: " + e.EventException);
-                        return;
-                    }
-                    using (e.EventRecord)
-                    {
-                        received(Convert(e.EventRecord));
-                    }
-                }
-                catch (Exception ex)
-                {
-                    AppLog.WriteRepeating("GPU Guard", "watcher-callback",
-                        "Handling a driver event failed: " + ex);
-                }
-            };
-            watcher.Enabled = true;
+            source.Start(delegate(SystemEvent item) { received(Convert(item)); });
         }
 
         public void Stop()
         {
-            if (watcher != null)
-            {
-                watcher.Dispose();
-                watcher = null;
-            }
+            source.Stop();
         }
 
         public void Dispose()
         {
-            Stop();
+            source.Dispose();
         }
 
-        private static GpuDriverEvent Convert(EventRecord record)
+        private static GpuDriverEvent Convert(SystemEvent item)
         {
-            var values = new List<string>();
-            foreach (EventProperty property in record.Properties)
-            {
-                values.Add(System.Convert.ToString(property.Value, CultureInfo.InvariantCulture));
-            }
             return new GpuDriverEvent
             {
-                RecordId = record.RecordId ?? 0,
-                Time = record.TimeCreated ?? DateTime.Now,
-                Provider = record.ProviderName ?? string.Empty,
-                EventId = record.Id,
-                Message = FormatMessage(record.ProviderName, values)
+                RecordId = item.RecordId,
+                Time = item.Time,
+                Provider = item.Provider,
+                EventId = item.EventId,
+                Message = FormatMessage(item.Provider, item.Values)
             };
         }
-
         internal static string FormatMessage(string provider, IList<string> values)
         {
             var parts = new List<string>();

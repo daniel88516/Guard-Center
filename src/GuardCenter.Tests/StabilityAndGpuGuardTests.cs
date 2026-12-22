@@ -849,7 +849,7 @@ namespace GuardCenter.Tests
                 var titles = new List<string>();
                 using (var module = new GpuGuardModule(new GpuGuardSettings(), source, telemetry, path, 150))
                 {
-                    module.NotificationRequested += delegate(object sender, GpuGuardNotificationEventArgs e)
+                    module.NotificationRequested += delegate(object sender, GuardNotificationEventArgs e)
                     {
                         lock (titles) titles.Add(e.Title + "|" + e.Message);
                     };
@@ -1075,7 +1075,7 @@ namespace GuardCenter.Tests
         }
 
         // Draws the real page into an image without starting the modules that change the system.
-        private static int RunGpuGuardPageSnapshot(string path)
+        private static int RunGuardPageSnapshot(string path, bool healthGuard)
         {
             // The real App class would run the normal startup: it activates a running Guard Center or,
             // without one, starts every module. A plain application only needs the same theme.
@@ -1103,7 +1103,11 @@ namespace GuardCenter.Tests
             using (var power = new PowerGuardModule(settings.PowerGuard))
             using (var gpu = new GpuGuardModule(settings.GpuGuard, new WindowsGpuEventSource(),
                 new WindowsGpuTelemetry(), Path.Combine(folder, "gpu-incidents.json"), 8000))
+            using (var health = new HealthGuardModule(settings.HealthGuard,
+                new WindowsSystemEventSource("Health Guard", HealthRules.CreateSelector()),
+                new WindowsPortUsageReader(), Path.Combine(folder, "health-guard.json")))
             {
+                health.Start();
                 // Sample details show how a newly recorded incident looks beside the real history.
                 GpuSnapshot sample = gpu.CaptureSnapshot();
                 GpuIncidentContextStore.Save(Path.Combine(folder, "gpu-incidents.json"),
@@ -1122,8 +1126,9 @@ namespace GuardCenter.Tests
                 var window = new MainWindow(controller, settings, audio, new AudioMixerModule(settings.AudioMixer),
                     new DeviceGuardModule(), new KeyboardGuardModule(settings.Keyboard), gameHelper,
                     new AppGuardModule(), new LinkGuardModule(settings.LinkGuard), display,
-                    new VsrGuardModule(), gpu, power);
-                window.ShowGpuGuard();
+                    new VsrGuardModule(), gpu, health, power);
+                if (healthGuard) window.ShowHealthGuard();
+                else window.ShowGpuGuard();
                 var root = (System.Windows.FrameworkElement)window.Content;
                 ((System.Windows.Controls.Panel)root).Background = window.Background;
                 var until = DateTime.UtcNow.AddSeconds(3);
@@ -1141,7 +1146,7 @@ namespace GuardCenter.Tests
                 var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
                 encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
                 using (FileStream output = File.Create(path)) encoder.Save(output);
-                Console.WriteLine("STATUS " + gpu.StatusText);
+                Console.WriteLine("STATUS " + (healthGuard ? health.StatusText : gpu.StatusText));
             }
             Directory.Delete(folder, true);
             app.Shutdown();
