@@ -113,11 +113,11 @@ Audio Zero Guard 是裝置切換保護功能。
 
 除了裝置增加、移除與切換之外，也將驅動程式或 Audio Endpoint 的屬性變化視為需要重新套用保護的事件。
 
-### Poll interval
+### Safety check
 
-設定 Audio Guard 檢查音訊拓樸的間隔。
+裝置變化由 Windows 即時通知 Audio Guard，不需要持續輪詢。這裡設定的是通知遺漏時的備援檢查間隔。
 
-單位為毫秒。
+單位為秒。
 
 ### Retry delays
 
@@ -1253,7 +1253,8 @@ Guard Center 的設計原則不是「啟動後一直掃描整台電腦」。
 - Audio Session 只在相關頁面需要時更新
 - Display DDC 操作不阻塞 UI
 - Game Helper 的 All Apps 第一次開啟才掃描
-- Link Guard 的 Application Catalog 需要時才載入
+- Link Guard 的 Application Catalog 需要時才載入，且只有啟用規則時才檢查執行中的 App
+- 啟動掃描與開啟視窗用掉的記憶體，會在稍後還給 Windows
 
 因此單純把 Guard Center 留在 System Tray，不代表它會不停執行所有 Hardware Scan。
 

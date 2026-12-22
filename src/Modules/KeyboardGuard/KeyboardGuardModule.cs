@@ -835,12 +835,31 @@ namespace GuardCenter
 
         private void CharacterWidthTimer_Tick(object state)
         {
-            EnsureCharacterWidthProtection();
+            RunCharacterWidthCheck();
         }
 
         private void AsusImeWidthApi_Changed(object sender, EventArgs e)
         {
-            EnsureCharacterWidthProtection();
+            RunCharacterWidthCheck();
+        }
+
+        // Runs on worker threads, where an unhandled registry or file error ends the process.
+        private void RunCharacterWidthCheck()
+        {
+            try
+            {
+                EnsureCharacterWidthProtection();
+            }
+            catch (Exception ex)
+            {
+                LogCharacterWidthError("檢查字元寬度設定失敗：" + ex.Message);
+            }
+        }
+
+        // The check runs ten times a second, so a lasting failure must not fill the log.
+        private static void LogCharacterWidthError(string error)
+        {
+            AppLog.WriteRepeating("Keyboard Guard", "character-width:" + error, error);
         }
 
         internal void EnsureCharacterWidthProtection()
@@ -856,12 +875,12 @@ namespace GuardCenter
                     var expected = new RegistryTextValueState(true, "0x00000000");
                     if (!microsoftImeWidthApi.TryRead(out current, out error))
                     {
-                        AppLog.Write("Keyboard Guard", error);
+                        LogCharacterWidthError(error);
                     }
                     else if (!current.Equals(expected)
                         && !microsoftImeWidthApi.TryWrite(expected, out error))
                     {
-                        AppLog.Write("Keyboard Guard", error);
+                        LogCharacterWidthError(error);
                     }
                 }
 
@@ -870,13 +889,13 @@ namespace GuardCenter
                     bool current;
                     if (!asusImeWidthApi.TryRead(out current, out error))
                     {
-                        AppLog.Write("Keyboard Guard", error);
+                        LogCharacterWidthError(error);
                     }
                     else if (current != settings.ShiftSpaceAsusOriginalFullWidth
                         && !asusImeWidthApi.TryWrite(settings.ShiftSpaceAsusOriginalFullWidth,
                             out error))
                     {
-                        AppLog.Write("Keyboard Guard", error);
+                        LogCharacterWidthError(error);
                     }
                 }
             }

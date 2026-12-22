@@ -11,20 +11,32 @@ namespace GuardCenter
     internal sealed class AppActionIpcServer : IDisposable
     {
         public const string PipeName = "GuardCenter.AppAction";
+        private const int RetryDelayMilliseconds = 500;
+        private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
             IncludeFields = true
         };
 
+        private readonly string pipeName;
+        private readonly TimeSpan requestTimeout;
         private readonly Action<AppActionRequest> onRequest;
         private readonly CancellationTokenSource cts = new CancellationTokenSource();
         private Task serverTask;
         private bool disposed;
 
         public AppActionIpcServer(Action<AppActionRequest> onRequest)
+            : this(onRequest, PipeName, RequestTimeout)
+        {
+        }
+
+        internal AppActionIpcServer(Action<AppActionRequest> onRequest, string pipeName,
+            TimeSpan requestTimeout)
         {
             this.onRequest = onRequest;
+            this.pipeName = pipeName;
+            this.requestTimeout = requestTimeout;
         }
 
         public void Start()
@@ -55,7 +67,7 @@ namespace GuardCenter
             {
                 try
                 {
-                    using (var pipe = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 1,
+                    using (var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1,
                         PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
                     {
                         pipe.WaitForConnectionAsync(cts.Token).GetAwaiter().GetResult();
@@ -63,7 +75,9 @@ namespace GuardCenter
                         using (var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, true))
                         {
                             writer.AutoFlush = true;
-                            string payload = reader.ReadLine();
+                            // A client that connects without sending must not block later requests.
+                            string payload = reader.ReadLineAsync().WaitAsync(requestTimeout, cts.Token)
+                                .GetAwaiter().GetResult();
                             AppActionRequest request = JsonSerializer.Deserialize<AppActionRequest>(payload ?? string.Empty, JsonOptions);
                             if (request != null && IsAllowed(request))
                             {
@@ -85,12 +99,15 @@ namespace GuardCenter
                 {
                     return;
                 }
-                catch
+                catch (Exception ex)
                 {
                     if (disposed)
                     {
                         return;
                     }
+                    AppLog.WriteRepeating("App Guard", "app-action-ipc", "App action IPC: " + ex.Message);
+                    // Without a pause, a pipe that cannot be created would keep one core busy.
+                    cts.Token.WaitHandle.WaitOne(RetryDelayMilliseconds);
                 }
             }
         }
@@ -116,10 +133,16 @@ namespace GuardCenter
 
         public static bool TrySend(AppActionRequest request, int timeoutMs, out string error)
         {
+            return TrySend(request, AppActionIpcServer.PipeName, timeoutMs, out error);
+        }
+
+        internal static bool TrySend(AppActionRequest request, string pipeName, int timeoutMs,
+            out string error)
+        {
             error = string.Empty;
             try
             {
-                using (var pipe = new NamedPipeClientStream(".", AppActionIpcServer.PipeName, PipeDirection.InOut))
+                using (var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut))
                 {
                     pipe.Connect(timeoutMs);
                     using (var reader = new StreamReader(pipe, Encoding.UTF8, false, 4096, true))

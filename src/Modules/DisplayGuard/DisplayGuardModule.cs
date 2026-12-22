@@ -9,8 +9,11 @@ namespace GuardCenter
 {
     internal sealed class DisplayGuardModule : IDisposable
     {
+        internal const int DisplayChangeSettleMilliseconds = 700;
         private readonly DisplayGuardSettings settings;
         private readonly Action persistSettings;
+        private readonly object topologyLock = new object();
+        private readonly Timer displayChangeTimer;
         private readonly IDisplayGuardProvider provider;
         private readonly object stateLock = new object();
         private readonly List<DisplayGuardDevice> devices = new List<DisplayGuardDevice>();
@@ -35,6 +38,9 @@ namespace GuardCenter
             this.settings = settings;
             this.persistSettings = persistSettings;
             this.provider = provider;
+
+            displayChangeTimer = new Timer(delegate { RefreshAsync(true); }, null,
+                Timeout.Infinite, Timeout.Infinite);
 
             bool hadProfileError;
             profiles = DisplayGuardProfileCodec.Decode(settings.Profiles, out hadProfileError);
@@ -145,7 +151,10 @@ namespace GuardCenter
             {
                 try
                 {
-                    RefreshCore(version, false, true);
+                    lock (topologyLock)
+                    {
+                        RefreshCore(version, false, true);
+                    }
                 }
                 finally
                 {
@@ -251,6 +260,7 @@ namespace GuardCenter
             }
 
             disposed = true;
+            displayChangeTimer.Dispose();
             try
             {
                 SystemEvents.DisplaySettingsChanged -= SystemEvents_DisplaySettingsChanged;
@@ -362,7 +372,11 @@ namespace GuardCenter
             {
                 try
                 {
-                    operation();
+                    // One at a time: a refresh replaces the handles that the previous one uses.
+                    lock (topologyLock)
+                    {
+                        operation();
+                    }
                 }
                 finally
                 {
@@ -380,7 +394,8 @@ namespace GuardCenter
 
             string modeKey = SelectedMode;
             DisplayGuardModeDefinition mode = DisplayGuardModes.Get(modeKey);
-            DisplayGuardApplyPlan plan = DisplayGuardModeService.BuildApplyPlan(profiles, modeKey, GetMonitors());
+            List<DisplayGuardMonitorInfo> monitors = GetMonitors();
+            DisplayGuardApplyPlan plan = DisplayGuardModeService.BuildApplyPlan(profiles, modeKey, monitors);
             if (plan.Items.Count == 0)
             {
                 SetStatus("No matched displays to apply " + mode.Name + SummarizeSkips(plan) + ".");
@@ -398,6 +413,11 @@ namespace GuardCenter
                 for (int i = 0; i < plan.Items.Count; i++)
                 {
                     DisplayGuardApplyPlanItem item = plan.Items[i];
+                    if (automatic && AlreadyApplied(item, monitors))
+                    {
+                        ok++;
+                        continue;
+                    }
                     DisplayGuardDeviceQueue queue = GetOrCreateQueue(item.RuntimeId);
                     if (queue == null)
                     {
@@ -444,6 +464,22 @@ namespace GuardCenter
                 status += SummarizeSkips(plan) + ".";
                 SetStatus(status);
             });
+        }
+
+        // The values were read from the monitor moments ago, so writing the same value again
+        // would only add bus traffic.
+        private static bool AlreadyApplied(DisplayGuardApplyPlanItem item, List<DisplayGuardMonitorInfo> monitors)
+        {
+            for (int i = 0; i < monitors.Count; i++)
+            {
+                DisplayGuardMonitorInfo monitor = monitors[i];
+                if (string.Equals(monitor.RuntimeId, item.RuntimeId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (!item.HasBrightness || monitor.BrightnessPercent == item.BrightnessPercent)
+                        && (!item.HasContrast || monitor.ContrastPercent == item.ContrastPercent);
+                }
+            }
+            return false;
         }
 
         private void QueueValue(string runtimeId, DisplayGuardFeature feature, int percent)
@@ -752,14 +788,26 @@ namespace GuardCenter
 
         private void SystemEvents_DisplaySettingsChanged(object sender, EventArgs e)
         {
-            RefreshAsync(true);
+            QueueDisplayChangeRefresh();
         }
 
         private void SystemEvents_PowerModeChanged(object sender, PowerModeChangedEventArgs e)
         {
             if (e.Mode == PowerModes.Resume)
             {
-                RefreshAsync(true);
+                QueueDisplayChangeRefresh();
+            }
+        }
+
+        // One mode switch raises several events while the monitor is still changing.
+        internal void QueueDisplayChangeRefresh()
+        {
+            try
+            {
+                displayChangeTimer.Change(DisplayChangeSettleMilliseconds, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException)
+            {
             }
         }
 

@@ -144,6 +144,11 @@ namespace GuardCenter.Tests
                 RunStabilityAndGpuGuardTests();
                 return failures == 0 ? 0 : 1;
             }
+            if (args.Length > 0 && string.Equals(args[0], "resident-cost-test", StringComparison.OrdinalIgnoreCase))
+            {
+                RunResidentCostTests();
+                return failures == 0 ? 0 : 1;
+            }
             int crashedProcessId;
             if ((args.Length > 0 && args[0] == "crash-guard-crash-child")
                 || CrashGuard.TryGetCrashedProcessId(args, out crashedProcessId))
@@ -281,6 +286,7 @@ namespace GuardCenter.Tests
                 return failures == 0 ? 0 : 1;
             }
             RunStabilityAndGpuGuardTests();
+            RunResidentCostTests();
             Run("application paths follow the current runtime directory", ApplicationPathsFollowRuntimeDirectory);
             Run("startup shortcut validation rejects stale portable paths",
                 StartupShortcutValidationRejectsStalePortablePaths);

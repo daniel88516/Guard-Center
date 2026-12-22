@@ -113,11 +113,11 @@ Apply the currently configured protection once as soon as Audio Guard is enabled
 
 In addition to devices being added, removed, or switched, treat changes to driver or audio endpoint properties as events that require the protection to be reapplied.
 
-### Poll interval
+### Safety check
 
-Set how often Audio Guard checks the audio topology.
+Windows reports device changes to Audio Guard immediately, so there is no constant polling. This setting is the interval of a backup check in case a notification is missed.
 
-The unit is milliseconds.
+The unit is seconds.
 
 ### Retry delays
 
@@ -1069,7 +1069,8 @@ For example:
 - Audio sessions update only when the relevant pages need them
 - Display DDC operations do not block the UI
 - Game Helper scans All apps only when it is first opened
-- Link Guard loads the application catalog only when needed
+- Link Guard loads the application catalog only when needed, and checks running apps only while a rule is enabled
+- Memory used by the startup scans or an opened window is returned to Windows shortly afterwards
 
 Leaving Guard Center in the system tray therefore does not mean it continuously runs every hardware scan.
 

@@ -36,7 +36,9 @@ namespace GuardCenter
         public bool SetMute = true;
         public bool SetVolumeZero = true;
         public bool ReactToPropertyChanges = true;
-        public int PollIntervalMs = 100;
+        public const int MinimumSafetyCheckSeconds = 2;
+        public const int MaximumSafetyCheckSeconds = 300;
+        public int SafetyCheckSeconds = 10;
         public string RetryDelaysCsv = "100,400,1000";
 
         public AudioZeroSettings Clone()
@@ -48,7 +50,7 @@ namespace GuardCenter
                 SetMute = SetMute,
                 SetVolumeZero = SetVolumeZero,
                 ReactToPropertyChanges = ReactToPropertyChanges,
-                PollIntervalMs = PollIntervalMs,
+                SafetyCheckSeconds = SafetyCheckSeconds,
                 RetryDelaysCsv = RetryDelaysCsv
             };
         }
@@ -290,6 +292,7 @@ namespace GuardCenter
 
     internal sealed class SettingsStore
     {
+        private readonly object saveLock = new object();
         private readonly string path;
 
         public SettingsStore(string path)
@@ -330,7 +333,9 @@ namespace GuardCenter
             settings.Audio.SetMute = GetBool(values, "Audio.SetMute", settings.Audio.SetMute);
             settings.Audio.SetVolumeZero = GetBool(values, "Audio.SetVolumeZero", settings.Audio.SetVolumeZero);
             settings.Audio.ReactToPropertyChanges = GetBool(values, "Audio.ReactToPropertyChanges", settings.Audio.ReactToPropertyChanges);
-            settings.Audio.PollIntervalMs = GetInt(values, "Audio.PollIntervalMs", settings.Audio.PollIntervalMs, 50, 5000);
+            settings.Audio.SafetyCheckSeconds = GetInt(values, "Audio.SafetyCheckSeconds",
+                settings.Audio.SafetyCheckSeconds, AudioZeroSettings.MinimumSafetyCheckSeconds,
+                AudioZeroSettings.MaximumSafetyCheckSeconds);
             settings.Audio.RetryDelaysCsv = GetString(values, "Audio.RetryDelaysCsv", settings.Audio.RetryDelaysCsv);
             settings.AudioMixer.DefaultVolumePercent = GetInt(values, "AudioMixer.DefaultVolumePercent", settings.AudioMixer.DefaultVolumePercent, 0, 100);
             settings.AudioMixer.DefaultedAppKeys = GetString(values, "AudioMixer.DefaultedAppKeys", settings.AudioMixer.DefaultedAppKeys);
@@ -422,6 +427,33 @@ namespace GuardCenter
 
         public void Save(AppSettings settings)
         {
+            // Modules also save from worker threads.
+            lock (saveLock)
+            {
+                SaveCore(settings);
+            }
+        }
+
+        // A crash or power loss while writing must leave the previous settings intact.
+        private static void WriteReplacing(string path, List<string> lines)
+        {
+            string temporary = path + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                using (var writer = new StreamWriter(stream, Encoding.UTF8, 4096, true))
+                {
+                    for (int i = 0; i < lines.Count; i++)
+                    {
+                        writer.WriteLine(lines[i]);
+                    }
+                }
+                stream.Flush(true);
+            }
+            File.Move(temporary, path, true);
+        }
+
+        private void SaveCore(AppSettings settings)
+        {
             AppPaths.EnsureRoot();
             var lines = new List<string>();
             lines.Add("# Guard Center settings");
@@ -430,7 +462,7 @@ namespace GuardCenter
             lines.Add("Audio.SetMute=" + settings.Audio.SetMute);
             lines.Add("Audio.SetVolumeZero=" + settings.Audio.SetVolumeZero);
             lines.Add("Audio.ReactToPropertyChanges=" + settings.Audio.ReactToPropertyChanges);
-            lines.Add("Audio.PollIntervalMs=" + settings.Audio.PollIntervalMs);
+            lines.Add("Audio.SafetyCheckSeconds=" + settings.Audio.SafetyCheckSeconds);
             lines.Add("Audio.RetryDelaysCsv=" + settings.Audio.RetryDelaysCsv);
             lines.Add("AudioMixer.DefaultVolumePercent=" + settings.AudioMixer.DefaultVolumePercent);
             lines.Add("AudioMixer.DefaultedAppKeys=" + settings.AudioMixer.DefaultedAppKeys);
@@ -504,7 +536,7 @@ namespace GuardCenter
             lines.Add("Layout.ContentWidth=" + settings.Layout.ContentWidth);
             lines.Add("Layout.UiScalePercent=" + settings.Layout.UiScalePercent);
             lines.Add("Layout.ModuleOrder=" + ModuleNavigationOrder.Normalize(settings.Layout.ModuleOrder));
-            File.WriteAllLines(path, lines.ToArray(), Encoding.UTF8);
+            WriteReplacing(path, lines);
         }
 
         private static void LoadPowerModeProfile(Dictionary<string, string> values,

@@ -43,6 +43,410 @@ namespace GuardCenter.Tests
             Run("launcher keeps the current version only", LauncherRemovesOldVersions);
         }
 
+        private static void RunResidentCostTests()
+        {
+            Run("Audio Guard ignores microphone endpoints", AudioGuardIgnoresCaptureEndpoints);
+            Run("Audio Guard safety check replaces the old poll interval", AudioGuardSafetyCheckPersists);
+            Run("Link Guard scans only while a rule is enabled", LinkGuardPausesWithoutEnabledRules);
+            Run("Link Guard finds running apps without opening known processes", LinkGuardScanFindsRunningApp);
+            Run("DDC requests are retried only after transmission errors", DdcBusRetriesTransientErrors);
+            Run("DDC requests to one monitor never overlap", DdcBusSerializesOneMonitor);
+            Run("display change bursts cause one refresh", DisplayChangeBurstRefreshesOnce);
+            Run("automatic brightness restore skips values that already match",
+                AutomaticRestoreSkipsMatchingValues);
+            Run("settings survive an interrupted save", SettingsSaveIsAtomic);
+            Run("settings can be saved from several threads", SettingsSaveIsSerialized);
+            Run("memory trim runs once per request and can be canceled", MemoryTrimRunsOnce);
+            Run("a stuck client does not block the app action pipe", AppActionPipeSurvivesStuckClient);
+        }
+
+        private static void MemoryTrimRunsOnce()
+        {
+            int runs = 0;
+            using (var trimmer = new MemoryTrimmer(delegate { Interlocked.Increment(ref runs); }))
+            {
+                trimmer.Schedule(TimeSpan.FromMilliseconds(80));
+                trimmer.Cancel();
+                Thread.Sleep(250);
+                AssertEqual(0, runs, "a canceled trim does not run");
+                trimmer.Schedule(TimeSpan.FromMilliseconds(500));
+                trimmer.Schedule(TimeSpan.FromMilliseconds(80));
+                AssertTrue(SpinWait.SpinUntil(delegate { return runs > 0; }, 5000), "the trim runs");
+                Thread.Sleep(700);
+                AssertEqual(1, runs, "a new request replaces the pending one and does not repeat");
+            }
+        }
+
+        private static void AppActionPipeSurvivesStuckClient()
+        {
+            string pipeName = "GuardCenter.Test." + Guid.NewGuid().ToString("N");
+            int requests = 0;
+            using (var server = new AppActionIpcServer(delegate { Interlocked.Increment(ref requests); },
+                pipeName, TimeSpan.FromMilliseconds(200)))
+            {
+                server.Start();
+                using (var stuck = new System.IO.Pipes.NamedPipeClientStream(".", pipeName,
+                    System.IO.Pipes.PipeDirection.InOut))
+                {
+                    stuck.Connect(5000);
+                    string error;
+                    bool sent = AppActionIpcClient.TrySend(new AppActionRequest
+                    {
+                        Action = AppActionType.Manage,
+                        TargetPath = @"C:\GuardCenterTest\a.exe"
+                    }, pipeName, 5000, out error);
+                    AssertTrue(sent, "the next request is served: " + error);
+                    AssertEqual(1, requests, "the request reaches Guard Center");
+                }
+            }
+        }
+
+        private static void AudioGuardIgnoresCaptureEndpoints()
+        {
+            AssertTrue(AudioZeroEventPolicy.IsCaptureEndpointId(
+                "{0.0.1.00000000}.{11111111-2222-3333-4444-555555555555}"), "a microphone id is recognized");
+            AssertFalse(AudioZeroEventPolicy.IsCaptureEndpointId(
+                "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}"), "a speaker id is not a microphone");
+            AssertFalse(AudioZeroEventPolicy.IsCaptureEndpointId(null), "a missing id is not a microphone");
+        }
+
+        private static void AudioGuardSafetyCheckPersists()
+        {
+            string folder = CreateTestFolder();
+            try
+            {
+                string path = Path.Combine(folder, "settings.ini");
+                File.WriteAllText(path, "Audio.PollIntervalMs=100" + Environment.NewLine);
+                var store = new SettingsStore(path);
+                AppSettings settings = store.Load();
+                AssertEqual(10, settings.Audio.SafetyCheckSeconds, "an old poll interval is not carried over");
+                settings.Audio.SafetyCheckSeconds = 45;
+                store.Save(settings);
+                AssertEqual(45, store.Load().Audio.SafetyCheckSeconds, "the safety check interval persists");
+                AssertFalse(File.ReadAllText(path).Contains("PollIntervalMs"), "the old key is removed on save");
+                File.WriteAllText(path, "Audio.SafetyCheckSeconds=0" + Environment.NewLine);
+                AssertEqual(AudioZeroSettings.MinimumSafetyCheckSeconds,
+                    store.Load().Audio.SafetyCheckSeconds, "a too small value is limited");
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
+        private static void LinkGuardPausesWithoutEnabledRules()
+        {
+            var first = new AppCatalogItem { Name = "A", TargetPath = @"C:\GuardCenterTest\a.exe" };
+            var second = new AppCatalogItem { Name = "B", TargetPath = @"C:\GuardCenterTest\b.exe" };
+            using (var module = new LinkGuardModule(new LinkGuardSettings()))
+            {
+                module.Start();
+                AssertTrue(SpinWait.SpinUntil(delegate { return !module.IsMonitoring; }, 5000),
+                    "monitoring pauses when there is no rule");
+
+                AssertTrue(module.AddRule(first, second).Success, "the rule is added");
+                AssertTrue(module.IsMonitoring, "a new rule resumes monitoring");
+                Thread.Sleep(1500);
+                AssertTrue(module.IsMonitoring, "monitoring continues while a rule is enabled");
+
+                string id = module.GetRules()[0].Id;
+                module.UpdateRule(id, LinkGuardMode.OneWay, false, false, true, true, 0);
+                AssertTrue(SpinWait.SpinUntil(delegate { return !module.IsMonitoring; }, 5000),
+                    "monitoring pauses when every rule is disabled");
+                AssertEqual("Paused.", module.GetRules()[0].RuntimeStatus, "the paused rule reports its state");
+
+                module.UpdateRule(id, LinkGuardMode.OneWay, true, false, true, true, 0);
+                AssertTrue(module.IsMonitoring, "enabling a rule resumes monitoring");
+                module.RemoveRule(id);
+                AssertTrue(SpinWait.SpinUntil(delegate { return !module.IsMonitoring; }, 5000),
+                    "monitoring pauses after the last rule is removed");
+            }
+        }
+
+        private static void LinkGuardScanFindsRunningApp()
+        {
+            string ping = Path.Combine(Environment.SystemDirectory, "ping.exe");
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Environment.ProcessPath.ToUpperInvariant(), ping
+            };
+            var scanner = new RunningProcessScanner();
+            Dictionary<uint, string> found = scanner.Scan(paths);
+            AssertTrue(found.ContainsKey((uint)Environment.ProcessId), "the test process is found by its path");
+            int firstOpened = scanner.LastOpenedCount;
+            scanner.Scan(paths);
+            AssertTrue(scanner.LastOpenedCount * 4 < firstOpened, "known processes are not opened again: "
+                + firstOpened + " then " + scanner.LastOpenedCount);
+
+            using (Process process = Process.Start(new ProcessStartInfo
+            {
+                FileName = ping,
+                Arguments = "-n 60 127.0.0.1",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }))
+            {
+                try
+                {
+                    AssertTrue(SpinWait.SpinUntil(delegate
+                    {
+                        return scanner.Scan(paths).ContainsKey((uint)process.Id);
+                    }, 5000), "a process that starts later is found");
+                }
+                finally
+                {
+                    process.Kill();
+                    process.WaitForExit();
+                }
+                AssertFalse(scanner.Scan(paths).ContainsKey((uint)process.Id), "an ended process is dropped");
+            }
+        }
+
+        private static void DdcBusRetriesTransientErrors()
+        {
+            const int transmitError = unchecked((int)0xC0262582);
+            const int notSupported = unchecked((int)0xC0262584);
+            var waits = new List<int>();
+            int calls = 0;
+            AssertEqual(0, DdcBus.Run("retry-test", delegate { return ++calls < 3 ? transmitError : 0; },
+                waits.Add), "a request succeeds after two transmission errors");
+            AssertEqual(3, calls, "the request is sent three times");
+            AssertEqual(2, waits.Count, "the bus rests between attempts");
+
+            calls = 0;
+            AssertEqual(transmitError, DdcBus.Run("retry-test", delegate { calls++; return transmitError; },
+                waits.Add), "a lasting error is reported");
+            AssertEqual(DdcBus.MaximumAttempts, calls, "retries are limited");
+
+            calls = 0;
+            AssertEqual(notSupported, DdcBus.Run("retry-test", delegate { calls++; return notSupported; },
+                waits.Add), "an unsupported feature is reported");
+            AssertEqual(1, calls, "an unsupported feature is not retried");
+        }
+
+        private static void DdcBusSerializesOneMonitor()
+        {
+            int active = 0;
+            int overlaps = 0;
+            var threads = new List<Thread>();
+            for (int i = 0; i < 4; i++)
+            {
+                var thread = new Thread(delegate()
+                {
+                    for (int call = 0; call < 10; call++)
+                    {
+                        DdcBus.Run("serial-test", delegate
+                        {
+                            if (Interlocked.Increment(ref active) != 1)
+                            {
+                                Interlocked.Increment(ref overlaps);
+                            }
+                            Thread.Sleep(1);
+                            Interlocked.Decrement(ref active);
+                            return 0;
+                        });
+                    }
+                });
+                thread.Start();
+                threads.Add(thread);
+            }
+            foreach (Thread thread in threads)
+            {
+                thread.Join();
+            }
+            AssertEqual(0, overlaps, "no two requests run at the same time");
+        }
+
+        private sealed class CountingDisplayProvider : IDisplayGuardProvider
+        {
+            public readonly CountingBrightnessEndpoint Endpoint = new CountingBrightnessEndpoint();
+            public int Enumerations;
+
+            public List<DisplayGuardDevice> EnumerateMonitors(bool writeDiagnosticLog = true)
+            {
+                Interlocked.Increment(ref Enumerations);
+                return new List<DisplayGuardDevice>
+                {
+                    new DisplayGuardDevice
+                    {
+                        RuntimeId = "Test:1",
+                        StableId = "test-monitor",
+                        StableIdReliable = true,
+                        DisplayName = "Test monitor",
+                        ControlKind = "Test",
+                        SupportsBrightness = true,
+                        BrightnessMinimum = 0,
+                        BrightnessMaximum = 100,
+                        BrightnessCurrent = Endpoint.Current,
+                        BrightnessEndpoint = Endpoint
+                    }
+                };
+            }
+        }
+
+        private sealed class CountingBrightnessEndpoint : IDisplayGuardControlEndpoint
+        {
+            public int Current = 30;
+            public int Writes;
+
+            public string Kind { get { return "Test"; } }
+
+            public bool TryReadBrightness(out int minimum, out int current, out int maximum, out string error)
+            {
+                minimum = 0;
+                current = Current;
+                maximum = 100;
+                error = string.Empty;
+                return true;
+            }
+
+            public bool TrySetBrightness(int value, out string error)
+            {
+                Interlocked.Increment(ref Writes);
+                Current = value;
+                error = string.Empty;
+                return true;
+            }
+
+            public bool TryReadContrast(out int minimum, out int current, out int maximum, out string error)
+            {
+                minimum = current = maximum = 0;
+                error = "Unsupported";
+                return false;
+            }
+
+            public bool TrySetContrast(int value, out string error)
+            {
+                error = "Unsupported";
+                return false;
+            }
+
+            public void Dispose()
+            {
+            }
+        }
+
+        private static void DisplayChangeBurstRefreshesOnce()
+        {
+            var provider = new CountingDisplayProvider();
+            using (var module = new DisplayGuardModule(new DisplayGuardSettings(), delegate { }, provider))
+            {
+                for (int i = 0; i < 6; i++)
+                {
+                    module.QueueDisplayChangeRefresh();
+                    Thread.Sleep(50);
+                }
+                AssertEqual(0, provider.Enumerations, "nothing is read while the display is still changing");
+                AssertTrue(SpinWait.SpinUntil(delegate { return provider.Enumerations > 0; }, 5000),
+                    "the display is read after it settles");
+                Thread.Sleep(DisplayGuardModule.DisplayChangeSettleMilliseconds + 300);
+                AssertEqual(1, provider.Enumerations, "one burst causes one refresh");
+            }
+        }
+
+        private static void AutomaticRestoreSkipsMatchingValues()
+        {
+            var provider = new CountingDisplayProvider();
+            var settings = new DisplayGuardSettings { SelectedMode = DisplayGuardModes.Live };
+            using (var module = new DisplayGuardModule(settings, delegate { }, provider))
+            {
+                module.Start();
+                AssertTrue(SpinWait.SpinUntil(delegate { return module.GetMonitors().Count == 1; }, 5000),
+                    "the monitor is detected");
+                module.QueueBrightness("Test:1", 40);
+                AssertTrue(SpinWait.SpinUntil(delegate { return provider.Endpoint.Writes == 1; }, 5000),
+                    "the user's brightness is written");
+
+                module.QueueDisplayChangeRefresh();
+                AssertTrue(SpinWait.SpinUntil(delegate { return provider.Enumerations == 2; }, 5000),
+                    "a display change refreshes the monitor");
+                Thread.Sleep(300);
+                AssertEqual(1, provider.Endpoint.Writes, "a matching brightness is not written again");
+
+                provider.Endpoint.Current = 75;
+                module.QueueDisplayChangeRefresh();
+                AssertTrue(SpinWait.SpinUntil(delegate { return provider.Endpoint.Writes == 2; }, 5000),
+                    "a changed brightness is restored");
+                AssertEqual(40, provider.Endpoint.Current, "the saved brightness is restored");
+            }
+        }
+
+        private static void SettingsSaveIsAtomic()
+        {
+            string folder = CreateTestFolder();
+            try
+            {
+                string path = Path.Combine(folder, "settings.ini");
+                var store = new SettingsStore(path);
+                var settings = new AppSettings();
+                settings.Audio.SafetyCheckSeconds = 33;
+                store.Save(settings);
+                AssertEqual(1, Directory.GetFiles(folder).Length, "no temporary file remains");
+
+                settings.Audio.SafetyCheckSeconds = 44;
+                bool failed = false;
+                using (new FileStream(path + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    try
+                    {
+                        store.Save(settings);
+                    }
+                    catch (IOException)
+                    {
+                        failed = true;
+                    }
+                }
+                AssertTrue(failed, "the blocked save reports its failure");
+                AssertEqual(33, store.Load().Audio.SafetyCheckSeconds, "the previous settings stay readable");
+                store.Save(settings);
+                AssertEqual(44, store.Load().Audio.SafetyCheckSeconds, "the next save succeeds");
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
+        private static void SettingsSaveIsSerialized()
+        {
+            string folder = CreateTestFolder();
+            try
+            {
+                var store = new SettingsStore(Path.Combine(folder, "settings.ini"));
+                var settings = new AppSettings();
+                int failures = 0;
+                var threads = new List<Thread>();
+                for (int i = 0; i < 4; i++)
+                {
+                    var thread = new Thread(delegate()
+                    {
+                        for (int save = 0; save < 15; save++)
+                        {
+                            try
+                            {
+                                store.Save(settings);
+                            }
+                            catch
+                            {
+                                Interlocked.Increment(ref failures);
+                            }
+                        }
+                    });
+                    thread.Start();
+                    threads.Add(thread);
+                }
+                foreach (Thread thread in threads)
+                {
+                    thread.Join();
+                }
+                AssertEqual(0, failures, "no concurrent save fails");
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
         private static string CreateTestFolder()
         {
             string folder = Path.Combine(Path.GetTempPath(), "GuardCenter-test-" + Guid.NewGuid().ToString("N"));

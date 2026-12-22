@@ -27,6 +27,7 @@ namespace GuardCenter
     {
         private const string PipeName = "GuardCenter.PowerModes";
         private readonly Func<PowerModeIpcMessage, PowerModeIpcReply> handler;
+        internal const int RetryDelayMilliseconds = 500;
         private readonly string pipeName;
         private readonly CancellationTokenSource stop = new CancellationTokenSource();
         private Task worker;
@@ -46,6 +47,7 @@ namespace GuardCenter
             {
                 while (!stop.IsCancellationRequested)
                 {
+                    bool failed = false;
                     try
                     {
                         using (var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1,
@@ -85,7 +87,14 @@ namespace GuardCenter
                     catch (ObjectDisposedException) { return; }
                     catch (Exception ex)
                     {
-                        AppLog.Write("Power Guard", "Mode IPC: " + ex.Message);
+                        AppLog.WriteRepeating("Power Guard", "mode-ipc", "Mode IPC: " + ex.Message);
+                        failed = true;
+                    }
+
+                    // Without a pause, a pipe that cannot be created would keep one core busy.
+                    if (failed)
+                    {
+                        stop.Token.WaitHandle.WaitOne(RetryDelayMilliseconds);
                     }
                 }
             });

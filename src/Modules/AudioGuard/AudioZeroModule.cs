@@ -1,14 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
-using System.Windows.Forms;
 
 namespace GuardCenter
 {
@@ -48,13 +41,24 @@ namespace GuardCenter
 
             return AudioZeroEventAction.ZeroImmediately;
         }
+
+        // Windows reports microphones through the same callback as speakers.
+        public static bool IsCaptureEndpointId(string deviceId)
+        {
+            return deviceId != null && deviceId.StartsWith("{0.0.1.", StringComparison.Ordinal);
+        }
     }
 
     internal sealed class AudioZeroModule : IDisposable
     {
         private const string LogArea = "Audio Guard";
+        private const string SafetyCheckSource = "safety-check";
         private readonly object zeroLock = new object();
-        private readonly System.Windows.Forms.Timer topologyTimer;
+        private readonly object registrationLock = new object();
+        // Windows reports every endpoint change through the callback. This slow check only
+        // covers a callback that stopped arriving, so it must stay rare: one read costs about
+        // 2 ms of CPU time.
+        private readonly System.Windows.Forms.Timer safetyTimer;
         private readonly NotificationClient notificationClient;
         private Guid eventContext = new Guid("6B612612-0E8A-45F7-B55F-AFB39F9328DD");
         private IMMDeviceEnumerator notificationEnumerator;
@@ -62,9 +66,11 @@ namespace GuardCenter
         private bool disposed;
         private bool running;
         private int pendingZero;
-        private int pollingTopology;
-        private int zeroCount;
-        private string lastTopologySignature;
+        private int zeroRequestVersion;
+        private int checkingTopology;
+        private int topologyCheckRequested;
+        private bool topologyReadFailed;
+        private volatile string lastTopologySignature;
         private string lastStatus = "Audio Zero Guard idle.";
 
         public event EventHandler StatusChanged;
@@ -74,9 +80,9 @@ namespace GuardCenter
             this.settings = settings.Clone();
             notificationClient = new NotificationClient(this);
 
-            topologyTimer = new System.Windows.Forms.Timer();
-            topologyTimer.Interval = ClampPollInterval(this.settings.PollIntervalMs);
-            topologyTimer.Tick += delegate { QueueTopologyCheck("timer", false); };
+            safetyTimer = new System.Windows.Forms.Timer();
+            safetyTimer.Interval = GetSafetyCheckMilliseconds(this.settings.SafetyCheckSeconds);
+            safetyTimer.Tick += delegate { QueueTopologyCheck(SafetyCheckSource, false); };
         }
 
         public string StatusText
@@ -98,8 +104,8 @@ namespace GuardCenter
             try
             {
                 RegisterForAudioEvents();
-                topologyTimer.Interval = ClampPollInterval(settings.PollIntervalMs);
-                topologyTimer.Start();
+                safetyTimer.Interval = GetSafetyCheckMilliseconds(settings.SafetyCheckSeconds);
+                safetyTimer.Start();
                 QueueTopologyCheck("initial", true);
                 if (settings.ZeroOnEnable)
                 {
@@ -122,8 +128,9 @@ namespace GuardCenter
             }
 
             running = false;
-            topologyTimer.Stop();
+            safetyTimer.Stop();
             UnregisterForAudioEvents();
+            lastTopologySignature = null;
             SetStatus("Audio Zero Guard disabled.");
             Log("Stopped Audio Zero Guard.");
         }
@@ -131,7 +138,7 @@ namespace GuardCenter
         public void ApplySettings(AudioZeroSettings newSettings)
         {
             settings = newSettings.Clone();
-            topologyTimer.Interval = ClampPollInterval(settings.PollIntervalMs);
+            safetyTimer.Interval = GetSafetyCheckMilliseconds(settings.SafetyCheckSeconds);
 
             if (settings.Enabled)
             {
@@ -148,10 +155,10 @@ namespace GuardCenter
             ScheduleZero(reason);
         }
 
-        public void OnAudioDeviceChanged(AudioZeroDeviceEvent deviceEvent, string reason,
+        public void OnAudioDeviceChanged(AudioZeroDeviceEvent deviceEvent, string deviceId, string reason,
             uint newDeviceState = DeviceStateMask.Active)
         {
-            if (!running)
+            if (!running || AudioZeroEventPolicy.IsCaptureEndpointId(deviceId))
             {
                 return;
             }
@@ -186,38 +193,63 @@ namespace GuardCenter
 
             disposed = true;
             Stop();
-            topologyTimer.Dispose();
+            safetyTimer.Dispose();
         }
 
         private void RegisterForAudioEvents()
         {
-            UnregisterForAudioEvents();
-            notificationEnumerator = CreateEnumerator();
-            CheckHR(notificationEnumerator.RegisterEndpointNotificationCallback(notificationClient),
-                "RegisterEndpointNotificationCallback");
-            Log("Registered CoreAudio endpoint notification callback.");
+            lock (registrationLock)
+            {
+                UnregisterForAudioEvents();
+                if (!running)
+                {
+                    return;
+                }
+                notificationEnumerator = CreateEnumerator();
+                CheckHR(notificationEnumerator.RegisterEndpointNotificationCallback(notificationClient),
+                    "RegisterEndpointNotificationCallback");
+                Log("Registered CoreAudio endpoint notification callback.");
+            }
         }
 
         private void UnregisterForAudioEvents()
         {
-            if (notificationEnumerator == null)
+            lock (registrationLock)
             {
-                return;
-            }
+                if (notificationEnumerator == null)
+                {
+                    return;
+                }
 
+                try
+                {
+                    CheckHR(notificationEnumerator.UnregisterEndpointNotificationCallback(notificationClient),
+                        "UnregisterEndpointNotificationCallback");
+                }
+                catch (Exception ex)
+                {
+                    Log("Unregister failed: " + ex.Message);
+                }
+                finally
+                {
+                    SafeRelease(notificationEnumerator);
+                    notificationEnumerator = null;
+                }
+            }
+        }
+
+        private void RestoreAudioEvents(string reason)
+        {
             try
             {
-                CheckHR(notificationEnumerator.UnregisterEndpointNotificationCallback(notificationClient),
-                    "UnregisterEndpointNotificationCallback");
+                Log("Registering the CoreAudio callback again: " + reason);
+                RegisterForAudioEvents();
             }
             catch (Exception ex)
             {
-                Log("Unregister failed: " + ex.Message);
-            }
-            finally
-            {
-                SafeRelease(notificationEnumerator);
-                notificationEnumerator = null;
+                topologyReadFailed = true;
+                AppLog.WriteRepeating(LogArea, "register-again:" + ex.Message,
+                    "Registering the CoreAudio callback again failed: " + ex.Message);
             }
         }
 
@@ -228,22 +260,35 @@ namespace GuardCenter
                 return;
             }
 
-            if (Interlocked.Exchange(ref pollingTopology, 1) != 0)
+            // A change that arrives during a check may be newer than what that check read.
+            Interlocked.Exchange(ref topologyCheckRequested, 1);
+            if (Interlocked.CompareExchange(ref checkingTopology, 1, 0) != 0)
             {
                 return;
             }
 
-            ThreadPool.QueueUserWorkItem(delegate
+            ThreadPool.QueueUserWorkItem(delegate { RunTopologyChecks(source, verbose); });
+        }
+
+        private void RunTopologyChecks(string source, bool verbose)
+        {
+            do
             {
                 try
                 {
-                    CheckTopologyChangeWorker(source, verbose);
+                    while (Interlocked.Exchange(ref topologyCheckRequested, 0) != 0 && running)
+                    {
+                        CheckTopologyChangeWorker(source, verbose);
+                        verbose = false;
+                    }
                 }
                 finally
                 {
-                    Interlocked.Exchange(ref pollingTopology, 0);
+                    Interlocked.Exchange(ref checkingTopology, 0);
                 }
-            });
+            }
+            while (running && Volatile.Read(ref topologyCheckRequested) != 0
+                && Interlocked.CompareExchange(ref checkingTopology, 1, 0) == 0);
         }
 
         private void CheckTopologyChangeWorker(string source, bool verbose)
@@ -262,23 +307,32 @@ namespace GuardCenter
                     Log("Topology read end: " + source + " => " + current);
                 }
 
-                if (lastTopologySignature == null)
+                bool audioServiceReturned = topologyReadFailed;
+                topologyReadFailed = false;
+                string previous = lastTopologySignature;
+                bool changed = previous != null
+                    && !string.Equals(current, previous, StringComparison.Ordinal);
+                lastTopologySignature = current;
+                if (changed)
                 {
-                    lastTopologySignature = current;
-                    return;
+                    Log("Topology changed (" + source + "). Old=[" + previous + "] New=[" + current + "]");
+                    ScheduleZero("topology-changed");
                 }
 
-                if (!string.Equals(current, lastTopologySignature, StringComparison.Ordinal))
+                if (audioServiceReturned)
                 {
-                    Log("Topology changed. Old=[" + lastTopologySignature + "] New=[" + current + "]");
-                    lastTopologySignature = current;
-                    ScheduleZero("topology-poll-changed");
+                    RestoreAudioEvents("the audio service was unavailable.");
+                }
+                else if (changed && string.Equals(source, SafetyCheckSource, StringComparison.Ordinal))
+                {
+                    RestoreAudioEvents("a change arrived without a notification.");
                 }
             }
             catch (Exception ex)
             {
-                AppLog.WriteRepeating(LogArea, "topology-poll:" + ex.Message,
-                    "Topology poll failed: " + ex.Message);
+                topologyReadFailed = true;
+                AppLog.WriteRepeating(LogArea, "topology-read:" + ex.Message,
+                    "Topology read failed: " + ex.Message);
             }
         }
 
@@ -289,31 +343,72 @@ namespace GuardCenter
                 return;
             }
 
-            if (Interlocked.Exchange(ref pendingZero, 1) == 0)
+            Interlocked.Increment(ref zeroRequestVersion);
+            if (Interlocked.CompareExchange(ref pendingZero, 1, 0) == 0)
             {
-                ThreadPool.QueueUserWorkItem(delegate
-                {
-                    try
-                    {
-                        ZeroAllPlaybackDevices(reason);
-
-                        int[] delays = ParseRetryDelays(settings.RetryDelaysCsv);
-                        for (int i = 0; i < delays.Length; i++)
-                        {
-                            Thread.Sleep(delays[i]);
-                            ZeroAllPlaybackDevices(reason + " retry-" + delays[i] + "ms");
-                        }
-                    }
-                    finally
-                    {
-                        Interlocked.Exchange(ref pendingZero, 0);
-                    }
-                });
+                ThreadPool.QueueUserWorkItem(delegate { RunZeroSequence(reason); });
             }
             else
             {
                 Log("Zero already pending; coalesced reason: " + reason);
             }
+        }
+
+        private void RunZeroSequence(string reason)
+        {
+            int coveredVersion = 0;
+            do
+            {
+                try
+                {
+                    coveredVersion = ZeroCurrentTopology(reason);
+                    int[] delays = ParseRetryDelays(settings.RetryDelaysCsv);
+                    for (int i = 0; i < delays.Length; i++)
+                    {
+                        Thread.Sleep(delays[i]);
+                        coveredVersion = ZeroCurrentTopology(reason + " retry-" + delays[i] + "ms");
+                    }
+
+                    // A device that appeared during the last pass was not part of it.
+                    while (!disposed && settings.Enabled
+                        && coveredVersion != Volatile.Read(ref zeroRequestVersion))
+                    {
+                        coveredVersion = ZeroCurrentTopology(reason + " late-change");
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref pendingZero, 0);
+                }
+            }
+            while (!disposed && settings.Enabled
+                && coveredVersion != Volatile.Read(ref zeroRequestVersion)
+                && Interlocked.CompareExchange(ref pendingZero, 1, 0) == 0);
+        }
+
+        private int ZeroCurrentTopology(string reason)
+        {
+            int version = Volatile.Read(ref zeroRequestVersion);
+            string covered = null;
+            try
+            {
+                covered = ReadTopologySignature(false);
+            }
+            catch (Exception ex)
+            {
+                topologyReadFailed = true;
+                AppLog.WriteRepeating(LogArea, "topology-read:" + ex.Message,
+                    "Topology read failed: " + ex.Message);
+            }
+
+            ZeroAllPlaybackDevices(reason);
+            if (covered != null && running)
+            {
+                // The safety check must not protect these devices a second time after the user
+                // has turned the volume up again.
+                lastTopologySignature = covered;
+            }
+            return version;
         }
 
         private void ZeroAllPlaybackDevices(string reason)
@@ -389,7 +484,6 @@ namespace GuardCenter
                         }
                     }
 
-                    zeroCount++;
                     string outcome = reason + " | zeroed " + affected + " devices, " + failed + " failed";
                     SetStatus(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " | " + outcome);
                     Log(outcome);
@@ -539,9 +633,10 @@ namespace GuardCenter
             return delays.ToArray();
         }
 
-        private static int ClampPollInterval(int value)
+        private static int GetSafetyCheckMilliseconds(int seconds)
         {
-            return Math.Max(50, Math.Min(5000, value));
+            return Math.Max(AudioZeroSettings.MinimumSafetyCheckSeconds,
+                Math.Min(AudioZeroSettings.MaximumSafetyCheckSeconds, seconds)) * 1000;
         }
 
         private static void CheckHR(int hr, string operation)
@@ -581,7 +676,7 @@ namespace GuardCenter
 
         public int OnDeviceStateChanged(string deviceId, uint newState)
         {
-            module.OnAudioDeviceChanged(AudioZeroDeviceEvent.DeviceStateChanged,
+            module.OnAudioDeviceChanged(AudioZeroDeviceEvent.DeviceStateChanged, deviceId,
                 "device-state-changed device=" + FormatDeviceId(deviceId)
                 + " state=0x" + newState.ToString("X8"), newState);
             return HResult.SOk;
@@ -589,14 +684,14 @@ namespace GuardCenter
 
         public int OnDeviceAdded(string deviceId)
         {
-            module.OnAudioDeviceChanged(AudioZeroDeviceEvent.DeviceAdded,
+            module.OnAudioDeviceChanged(AudioZeroDeviceEvent.DeviceAdded, deviceId,
                 "device-added device=" + FormatDeviceId(deviceId));
             return HResult.SOk;
         }
 
         public int OnDeviceRemoved(string deviceId)
         {
-            module.OnAudioDeviceChanged(AudioZeroDeviceEvent.DeviceRemoved,
+            module.OnAudioDeviceChanged(AudioZeroDeviceEvent.DeviceRemoved, deviceId,
                 "device-removed device=" + FormatDeviceId(deviceId));
             return HResult.SOk;
         }
@@ -605,7 +700,7 @@ namespace GuardCenter
         {
             if (flow == EDataFlow.eRender)
             {
-                module.OnAudioDeviceChanged(AudioZeroDeviceEvent.DefaultRenderChanged,
+                module.OnAudioDeviceChanged(AudioZeroDeviceEvent.DefaultRenderChanged, defaultDeviceId,
                     "default-render-changed role=" + role
                     + " device=" + FormatDeviceId(defaultDeviceId));
             }
@@ -615,7 +710,7 @@ namespace GuardCenter
 
         public int OnPropertyValueChanged(string deviceId, PropertyKey key)
         {
-            module.OnAudioDeviceChanged(AudioZeroDeviceEvent.PropertyChanged,
+            module.OnAudioDeviceChanged(AudioZeroDeviceEvent.PropertyChanged, deviceId,
                 "device-property-changed device=" + FormatDeviceId(deviceId)
                 + " key={" + key.fmtid.ToString("D") + "}," + key.pid);
             return HResult.SOk;

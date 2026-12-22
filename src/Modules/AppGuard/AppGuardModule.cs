@@ -87,10 +87,11 @@ namespace GuardCenter
             }
 
             CancellationTokenSource old;
+            var current = new CancellationTokenSource();
             lock (stateLock)
             {
                 old = refreshCts;
-                refreshCts = new CancellationTokenSource();
+                refreshCts = current;
                 CancelDetailPrefetchNoLock();
                 loading = true;
                 lastError = string.Empty;
@@ -103,7 +104,6 @@ namespace GuardCenter
             }
             RaiseStatusChanged();
 
-            CancellationTokenSource current = refreshCts;
             Task.Run(delegate
             {
                 try
@@ -230,6 +230,8 @@ namespace GuardCenter
             }
 
             AppCatalogDetail cached = null;
+            // Another thread can cancel and clear detailCts as soon as the lock is released.
+            CancellationTokenSource current = null;
             lock (stateLock)
             {
                 if (!forceRefresh && detailCache.TryGetValue(app.Id, out cached))
@@ -242,7 +244,8 @@ namespace GuardCenter
                         detailCts.Cancel();
                         detailCts.Dispose();
                     }
-                    detailCts = new CancellationTokenSource();
+                    current = new CancellationTokenSource();
+                    detailCts = current;
                 }
             }
 
@@ -252,7 +255,6 @@ namespace GuardCenter
                 return;
             }
 
-            CancellationTokenSource current = detailCts;
             Task.Run(delegate
             {
                 AppCatalogDetail detail;

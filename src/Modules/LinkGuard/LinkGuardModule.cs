@@ -80,10 +80,13 @@ namespace GuardCenter
 
         private readonly LinkGuardSettings settings;
         private readonly object syncRoot = new object();
+        private readonly object installedAppsLock = new object();
         private readonly List<LinkGuardRule> rules;
         private readonly Dictionary<string, RuleRuntime> runtimes =
             new Dictionary<string, RuleRuntime>(StringComparer.OrdinalIgnoreCase);
+        private readonly RunningProcessScanner processScanner = new RunningProcessScanner();
         private Timer monitorTimer;
+        private bool monitorPaused;
         private List<AppCatalogItem> installedApps;
         private int monitorRunning;
         private bool disposed;
@@ -122,6 +125,40 @@ namespace GuardCenter
             }
         }
 
+        // The process scan runs only while a rule can act on its result.
+        internal bool IsMonitoring
+        {
+            get
+            {
+                lock (syncRoot)
+                {
+                    return monitorTimer != null && !monitorPaused;
+                }
+            }
+        }
+
+        private void ResumeMonitoringLocked()
+        {
+            if (disposed || monitorTimer == null)
+            {
+                return;
+            }
+            monitorPaused = false;
+            monitorTimer.Change(250, PollIntervalMilliseconds);
+        }
+
+        private bool NeedsMonitoringLocked()
+        {
+            for (int i = 0; i < rules.Count; i++)
+            {
+                if (rules[i].Enabled)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public List<LinkGuardRule> GetRules()
         {
             lock (syncRoot)
@@ -143,7 +180,8 @@ namespace GuardCenter
 
         public List<AppCatalogItem> GetInstalledApps()
         {
-            lock (syncRoot)
+            // Building the catalog takes seconds, so it must not hold the lock that monitoring uses.
+            lock (installedAppsLock)
             {
                 if (installedApps == null)
                 {
@@ -155,7 +193,7 @@ namespace GuardCenter
 
         public void RefreshInstalledApps()
         {
-            lock (syncRoot)
+            lock (installedAppsLock)
             {
                 installedApps = null;
             }
@@ -209,6 +247,7 @@ namespace GuardCenter
                 });
                 PersistRulesLocked();
                 UpdateOverallStatusLocked();
+                ResumeMonitoringLocked();
             }
             RaiseRulesChanged();
             RaiseStatusChanged();
@@ -279,9 +318,16 @@ namespace GuardCenter
                     {
                         runtime.ClearLinkedAppOwnership();
                     }
+                    if (!wasEnabled)
+                    {
+                        // Nothing was observed while the rule was paused.
+                        runtime.SourceWasRunning = false;
+                        runtime.SourceWindowWasObserved = false;
+                    }
                 }
                 PersistRulesLocked();
                 UpdateOverallStatusLocked();
+                ResumeMonitoringLocked();
             }
             RaiseRulesChanged();
             RaiseStatusChanged();
@@ -305,7 +351,7 @@ namespace GuardCenter
                 runtime.ResetClose();
             }
 
-            RunningAppSnapshot running = GetRunningApplications();
+            RunningAppSnapshot running = GetRunningApplications(GetExecutablePaths(new[] { rule }));
             bool first = running.Paths.Contains(NormalizePath(rule.TriggerApp.TargetPath));
             string firstMessage = first ? rule.TriggerApp.Name + " is already running." : string.Empty;
             if (!first)
@@ -350,6 +396,7 @@ namespace GuardCenter
                 runtime.Stopping = true;
                 runtime.PairActive = false;
                 runtime.StatusText = "Stopping both apps.";
+                ResumeMonitoringLocked();
             }
             int requested = RequestClose(rule.TriggerApp.TargetPath)
                 + RequestClose(rule.LinkedApp.TargetPath);
@@ -385,12 +432,34 @@ namespace GuardCenter
             bool changed = false;
             try
             {
-                RunningAppSnapshot running = GetRunningApplications();
+                HashSet<string> executablePaths;
                 lock (syncRoot)
                 {
+                    executablePaths = NeedsMonitoringLocked() ? GetExecutablePaths(rules) : null;
+                }
+                RunningAppSnapshot running = executablePaths == null
+                    ? new RunningAppSnapshot() : GetRunningApplications(executablePaths);
+                lock (syncRoot)
+                {
+                    if (executablePaths == null)
+                    {
+                        if (NeedsMonitoringLocked())
+                        {
+                            return;
+                        }
+                        if (monitorTimer != null)
+                        {
+                            monitorPaused = true;
+                            monitorTimer.Change(Timeout.Infinite, Timeout.Infinite);
+                        }
+                    }
                     for (int i = 0; i < rules.Count; i++)
                     {
-                        changed |= ReconcileRuleLocked(rules[i], running);
+                        // A rule added after the scan has no result yet; the next tick covers it.
+                        if (executablePaths == null || ContainsRule(executablePaths, rules[i]))
+                        {
+                            changed |= ReconcileRuleLocked(rules[i], running);
+                        }
                     }
                     UpdateOverallStatusLocked();
                 }
@@ -401,7 +470,7 @@ namespace GuardCenter
                 {
                     statusText = "Link Guard monitoring failed: " + ex.Message;
                 }
-                AppLog.Write("Link Guard", ex.ToString());
+                AppLog.WriteRepeating("Link Guard", "monitor:" + ex.Message, ex.ToString());
                 changed = true;
             }
             finally
@@ -592,7 +661,26 @@ namespace GuardCenter
 
         internal static bool HasTopLevelWindow(string executablePath)
         {
-            return GetRunningApplications().WindowedPaths.Contains(NormalizePath(executablePath));
+            string normalized = NormalizePath(executablePath);
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { normalized };
+            return CreateSnapshot(new RunningProcessScanner().Scan(paths)).WindowedPaths.Contains(normalized);
+        }
+
+        private static HashSet<string> GetExecutablePaths(IList<LinkGuardRule> source)
+        {
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < source.Count; i++)
+            {
+                paths.Add(NormalizePath(source[i].TriggerApp.TargetPath));
+                paths.Add(NormalizePath(source[i].LinkedApp.TargetPath));
+            }
+            return paths;
+        }
+
+        private static bool ContainsRule(HashSet<string> paths, LinkGuardRule rule)
+        {
+            return paths.Contains(NormalizePath(rule.TriggerApp.TargetPath))
+                && paths.Contains(NormalizePath(rule.LinkedApp.TargetPath));
         }
 
         private static int RequestCloseIfDue(string executablePath, RuleRuntime runtime)
@@ -844,45 +932,30 @@ namespace GuardCenter
             return requested;
         }
 
-        private static RunningAppSnapshot GetRunningApplications()
+        private RunningAppSnapshot GetRunningApplications(HashSet<string> executablePaths)
+        {
+            return CreateSnapshot(processScanner.Scan(executablePaths));
+        }
+
+        private static RunningAppSnapshot CreateSnapshot(Dictionary<uint, string> pathsByProcessId)
         {
             var result = new RunningAppSnapshot();
-            var pathsByProcessId = new Dictionary<uint, string>();
-            Process[] processes = Process.GetProcesses();
-            for (int i = 0; i < processes.Length; i++)
+            foreach (string path in pathsByProcessId.Values)
             {
-                using (Process process = processes[i])
-                {
-                    try
-                    {
-                        string path;
-                        int error;
-                        if (GameInputLanguageNative.TryGetProcessPath((uint)process.Id, out path, out error))
-                        {
-                            path = NormalizePath(path);
-                            if (!string.IsNullOrWhiteSpace(path))
-                            {
-                                result.Paths.Add(path);
-                                pathsByProcessId[(uint)process.Id] = path;
-                            }
-                        }
-                    }
-                    catch
-                    {
-                    }
-                }
+                result.Paths.Add(path);
+            }
+            if (pathsByProcessId.Count == 0)
+            {
+                return result;
             }
 
             EnumWindows(delegate(IntPtr hwnd, IntPtr parameter)
             {
-                if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GwOwner) != IntPtr.Zero)
-                {
-                    return true;
-                }
                 uint processId;
                 GetWindowThreadProcessId(hwnd, out processId);
                 string path;
-                if (pathsByProcessId.TryGetValue(processId, out path))
+                if (pathsByProcessId.TryGetValue(processId, out path)
+                    && IsWindowVisible(hwnd) && GetWindow(hwnd, GwOwner) == IntPtr.Zero)
                 {
                     result.WindowedPaths.Add(path);
                 }
@@ -890,7 +963,6 @@ namespace GuardCenter
             }, IntPtr.Zero);
             return result;
         }
-
         private LinkGuardRule FindRuleLocked(string id)
         {
             for (int i = 0; i < rules.Count; i++)

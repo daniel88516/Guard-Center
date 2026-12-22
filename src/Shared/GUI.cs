@@ -57,6 +57,7 @@ namespace GuardCenter
         private string lastUacGuardAutoError = string.Empty;
         private Action trayBalloonAction;
         private bool exiting;
+        private readonly MemoryTrimmer memoryTrimmer = new MemoryTrimmer();
         private bool disposed;
 
         public GuardCenterController(bool startMinimized)
@@ -238,6 +239,7 @@ namespace GuardCenter
             uacGuardAutoTimer = new Timer(delegate { BeginUacGuardAutomaticAuthorization(); },
                 null, 250, 5000);
 
+            memoryTrimmer.Schedule(MemoryTrimmer.StartupDelay);
             if (!startMinimized)
             {
                 Application.Current.Dispatcher.BeginInvoke(new Action(ShowMainWindow));
@@ -1031,11 +1033,14 @@ namespace GuardCenter
                     {
                         e.Cancel = true;
                         mainWindow.Hide();
+                        memoryTrimmer.Schedule(MemoryTrimmer.WindowHiddenDelay);
                     }
                 };
                 mainWindow.Closed += delegate { mainWindow = null; };
             }
 
+            // A collection pauses every thread for a moment, so it waits until the window is closed.
+            memoryTrimmer.Cancel();
             if (!mainWindow.IsVisible)
             {
                 mainWindow.Show();
@@ -1089,6 +1094,7 @@ namespace GuardCenter
 
             disposed = true;
             exiting = true;
+            memoryTrimmer.Dispose();
 
             if (uacGuardAutoTimer != null)
             {
@@ -1228,8 +1234,8 @@ namespace GuardCenter
 
         private void UpdateTrayBrightness()
         {
-            var dispatcher = Application.Current.Dispatcher;
-            if (disposed || dispatcher.HasShutdownStarted)
+            Dispatcher dispatcher = Application.Current == null ? null : Application.Current.Dispatcher;
+            if (disposed || dispatcher == null || dispatcher.HasShutdownStarted)
             {
                 return;
             }
@@ -1529,6 +1535,16 @@ namespace GuardCenter
 
         private void UpdateTrayText()
         {
+            if (disposed)
+            {
+                return;
+            }
+            if (Application.Current != null && !Application.Current.Dispatcher.CheckAccess())
+            {
+                Application.Current.Dispatcher.BeginInvoke(new Action(UpdateTrayText));
+                return;
+            }
+
             PowerGuardState powerState = powerGuardModule.GetState();
             string text = powerState.IsEnabled
                 ? "Guard Center - Power Guard ON"
@@ -1538,7 +1554,10 @@ namespace GuardCenter
                 text = text.Substring(0, 63);
             }
 
-            trayIcon.Text = text;
+            if (!string.Equals(trayIcon.Text, text, StringComparison.Ordinal))
+            {
+                trayIcon.Text = text;
+            }
         }
     }
 
@@ -2765,9 +2784,9 @@ namespace GuardCenter
                 }), true);
 
             AddSubSection(audioZeroStack, "Timing");
-            AddCardToPanel(audioZeroStack, "Poll interval",
-                "音訊拓樸檢查間隔，單位為毫秒。",
-                CreatePollIntervalEditor(), true);
+            AddCardToPanel(audioZeroStack, "Safety check",
+                "裝置變化由 Windows 即時通知；這裡是通知失效時的備援檢查間隔，單位為秒。",
+                CreateSafetyCheckEditor(), true);
 
             AddCardToPanel(audioZeroStack, "Retry delays",
                 "偵測到切換後，依序延遲幾毫秒再補做一次保護。",
@@ -6904,45 +6923,46 @@ namespace GuardCenter
             RefreshStatus();
         }
 
-        private UIElement CreatePollIntervalEditor()
+        private UIElement CreateSafetyCheckEditor()
         {
             var box = new UiControls.NumberBox
             {
                 Width = Z(150),
-                Value = settings.Audio.PollIntervalMs,
-                Minimum = 50,
-                Maximum = 5000,
-                SmallChange = 50,
-                LargeChange = 250,
+                Value = settings.Audio.SafetyCheckSeconds,
+                Minimum = AudioZeroSettings.MinimumSafetyCheckSeconds,
+                Maximum = AudioZeroSettings.MaximumSafetyCheckSeconds,
+                SmallChange = 1,
+                LargeChange = 10,
                 MaxDecimalPlaces = 0,
                 SpinButtonPlacementMode = UiControls.NumberBoxSpinButtonPlacementMode.Inline,
                 ValidationMode = UiControls.NumberBoxValidationMode.InvalidInputOverwritten
             };
 
-            box.LostFocus += delegate { CommitPollInterval(box); };
+            box.LostFocus += delegate { CommitSafetyCheck(box); };
             box.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
             {
                 if (e.Key == Key.Enter)
                 {
-                    CommitPollInterval(box);
+                    CommitSafetyCheck(box);
                     e.Handled = true;
                 }
             };
             return box;
         }
 
-        private void CommitPollInterval(UiControls.NumberBox box)
+        private void CommitSafetyCheck(UiControls.NumberBox box)
         {
-            double value = box.Value.HasValue ? box.Value.Value : settings.Audio.PollIntervalMs;
-            int next = Clamp((int)Math.Round(value), 50, 5000);
+            double value = box.Value.HasValue ? box.Value.Value : settings.Audio.SafetyCheckSeconds;
+            int next = Clamp((int)Math.Round(value), AudioZeroSettings.MinimumSafetyCheckSeconds,
+                AudioZeroSettings.MaximumSafetyCheckSeconds);
             box.Value = next;
 
-            if (next == settings.Audio.PollIntervalMs)
+            if (next == settings.Audio.SafetyCheckSeconds)
             {
                 return;
             }
 
-            settings.Audio.PollIntervalMs = next;
+            settings.Audio.SafetyCheckSeconds = next;
             controller.ApplyAudioSettings();
             RefreshStatus();
         }

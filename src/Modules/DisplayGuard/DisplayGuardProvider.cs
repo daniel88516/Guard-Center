@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Forms = System.Windows.Forms;
 
 namespace GuardCenter
@@ -102,6 +103,11 @@ namespace GuardCenter
             BrightnessMinimum = minimum;
             BrightnessCurrent = current;
             BrightnessMaximum = maximum;
+            if (!ValuesMatch(native, current, minimum, maximum) && WaitForLateValue()
+                && BrightnessEndpoint.TryReadBrightness(out minimum, out current, out maximum, out readError))
+            {
+                BrightnessCurrent = current;
+            }
             if (!ValuesMatch(native, current, minimum, maximum))
             {
                 error = "Brightness readback did not match the requested value (requested "
@@ -145,6 +151,11 @@ namespace GuardCenter
             ContrastMinimum = minimum;
             ContrastCurrent = current;
             ContrastMaximum = maximum;
+            if (!ValuesMatch(native, current, minimum, maximum) && WaitForLateValue()
+                && ContrastEndpoint.TryReadContrast(out minimum, out current, out maximum, out readError))
+            {
+                ContrastCurrent = current;
+            }
             if (!ValuesMatch(native, current, minimum, maximum))
             {
                 error = "Contrast readback did not match the requested value (requested "
@@ -251,6 +262,13 @@ namespace GuardCenter
             }
 
             return minimum + (int)Math.Round(((double)(maximum - minimum) * percent) / 100.0);
+        }
+
+        // Some monitors still report the previous value right after a write.
+        private static bool WaitForLateValue()
+        {
+            Thread.Sleep(150);
+            return true;
         }
 
         private static bool ValuesMatch(int requested, int actual, int minimum, int maximum)
@@ -363,7 +381,8 @@ namespace GuardCenter
 
                 for (int index = 0; index < physical.Length; index++)
                 {
-                    NativeMonitorEndpoint endpoint = new NativeMonitorEndpoint(physical[index].hPhysicalMonitor);
+                    NativeMonitorEndpoint endpoint = new NativeMonitorEndpoint(physical[index].hPhysicalMonitor,
+                        monitor.DeviceName);
                     DisplayGuardDevice device = CreateNativeDevice(monitor, target, physical[index].szPhysicalMonitorDescription,
                         index, physical.Length, endpoint, writeDiagnosticLog);
                     if (!device.SupportsBrightness && !device.SupportsContrast)
@@ -734,13 +753,71 @@ namespace GuardCenter
         }
     }
 
+    // DDC/CI runs over a shared I2C bus: overlapping requests and a monitor that is still
+    // switching modes both produce short transmission errors.
+    internal static class DdcBus
+    {
+        internal const int MaximumAttempts = 3;
+        internal const int RetryDelayMilliseconds = 60;
+        private static readonly Dictionary<string, object> Gates =
+            new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+
+        // winerror.h: ERROR_GRAPHICS_I2C_ERROR_TRANSMITTING_DATA and following values.
+        internal static bool IsTransientError(int error)
+        {
+            switch (unchecked((uint)error))
+            {
+                case 0xC0262582: // I2C transmit error
+                case 0xC0262583: // I2C receive error
+                case 0xC0262585: // DDC/CI invalid data
+                case 0xC0262589: // DDC/CI invalid message command
+                case 0xC026258A: // DDC/CI invalid message length
+                case 0xC026258B: // DDC/CI invalid message checksum
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        // The operation returns 0 on success and a Windows error code otherwise.
+        internal static int Run(string bus, Func<int> operation, Action<int> wait = null)
+        {
+            object gate;
+            lock (Gates)
+            {
+                if (!Gates.TryGetValue(bus ?? string.Empty, out gate))
+                {
+                    gate = new object();
+                    Gates[bus ?? string.Empty] = gate;
+                }
+            }
+
+            lock (gate)
+            {
+                int error = 0;
+                for (int attempt = 1; attempt <= MaximumAttempts; attempt++)
+                {
+                    error = operation();
+                    if (error == 0 || attempt == MaximumAttempts || !IsTransientError(error))
+                    {
+                        break;
+                    }
+                    (wait ?? Thread.Sleep)(RetryDelayMilliseconds * attempt);
+                }
+                return error;
+            }
+        }
+    }
+
     internal sealed class NativeMonitorEndpoint : IDisplayGuardControlEndpoint
     {
+        private readonly string bus;
         private IntPtr handle;
 
-        public NativeMonitorEndpoint(IntPtr handle)
+        public NativeMonitorEndpoint(IntPtr handle, string bus)
         {
             this.handle = handle;
+            this.bus = bus;
         }
 
         internal IntPtr Handle
@@ -769,16 +846,7 @@ namespace GuardCenter
                 return true;
             }
 
-            string highLevelError = error;
-            if (handle != IntPtr.Zero && NativeMethods.SetVCPFeature(handle, 0x10, (uint)value))
-            {
-                AppLog.Write("Display Guard", "High-level brightness write failed; VCP 0x10 fallback succeeded. "
-                    + highLevelError);
-                error = string.Empty;
-                return true;
-            }
-            error = highLevelError + " VCP 0x10 fallback failed: " + Marshal.GetLastWin32Error();
-            return false;
+            return TrySetVcpFallback("brightness", 0x10, value, ref error);
         }
 
         public bool TryReadContrast(out int minimum, out int current, out int maximum, out string error)
@@ -797,16 +865,46 @@ namespace GuardCenter
                 return true;
             }
 
-            string highLevelError = error;
-            if (handle != IntPtr.Zero && NativeMethods.SetVCPFeature(handle, 0x12, (uint)value))
+            return TrySetVcpFallback("contrast", 0x12, value, ref error);
+        }
+
+        private bool TrySetVcpFallback(string feature, byte code, int value, ref string error)
+        {
+            if (handle == IntPtr.Zero)
             {
-                AppLog.Write("Display Guard", "High-level contrast write failed; VCP 0x12 fallback succeeded. "
-                    + highLevelError);
-                error = string.Empty;
-                return true;
+                return false;
             }
-            error = highLevelError + " VCP 0x12 fallback failed: " + Marshal.GetLastWin32Error();
-            return false;
+
+            string name = "VCP 0x" + code.ToString("X2");
+            int result = Run(delegate { return NativeMethods.SetVCPFeature(handle, code, (uint)value); });
+            if (result != 0)
+            {
+                error += " " + name + " fallback failed: " + FormatError(result);
+                return false;
+            }
+
+            AppLog.WriteRepeating("Display Guard", "vcp-fallback:" + feature,
+                "High-level " + feature + " write failed; " + name + " fallback succeeded. " + error);
+            error = string.Empty;
+            return true;
+        }
+
+        private int Run(Func<bool> call)
+        {
+            return DdcBus.Run(bus, delegate
+            {
+                if (call())
+                {
+                    return 0;
+                }
+                int error = Marshal.GetLastWin32Error();
+                return error == 0 ? -1 : error;
+            });
+        }
+
+        private static string FormatError(int error)
+        {
+            return "0x" + unchecked((uint)error).ToString("X8");
         }
 
         public void Dispose()
@@ -832,12 +930,22 @@ namespace GuardCenter
                 return false;
             }
 
-            if (!read(handle, out minimum, out current, out maximum))
+            int readMinimum = 0;
+            int readCurrent = 0;
+            int readMaximum = 0;
+            int result = Run(delegate
             {
-                error = "Monitor Configuration API failed: " + Marshal.GetLastWin32Error();
+                return read(handle, out readMinimum, out readCurrent, out readMaximum);
+            });
+            if (result != 0)
+            {
+                error = "Monitor Configuration API failed: " + FormatError(result);
                 return false;
             }
 
+            minimum = readMinimum;
+            current = readCurrent;
+            maximum = readMaximum;
             return true;
         }
 
@@ -850,9 +958,10 @@ namespace GuardCenter
                 return false;
             }
 
-            if (!set(handle, value))
+            int result = Run(delegate { return set(handle, value); });
+            if (result != 0)
             {
-                error = "Monitor Configuration API failed: " + Marshal.GetLastWin32Error();
+                error = "Monitor Configuration API failed: " + FormatError(result);
                 return false;
             }
 
