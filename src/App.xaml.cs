@@ -17,6 +17,7 @@ namespace GuardCenter
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             SliderMouseWheelBehavior.Initialize();
+            InnerScrollMouseWheelBehavior.Initialize();
 
             if (PowerModeCommandLine.TryHandle(e.Args))
             {

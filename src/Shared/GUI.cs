@@ -1789,7 +1789,7 @@ namespace GuardCenter
             ContentScrollViewer.SizeChanged += delegate
             {
                 UpdateContentWidth();
-                UpdateGpuGuardEventsHeight();
+                UpdateTextCardHeight();
             };
             ApplyUiScale();
             UpdateContentWidth();

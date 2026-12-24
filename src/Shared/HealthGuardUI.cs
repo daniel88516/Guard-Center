@@ -36,9 +36,7 @@ namespace GuardCenter
             RefreshStatus();
             if (selectedModuleIndex == HealthGuardModuleIndex)
             {
-                double offset = ContentScrollViewer.VerticalOffset;
-                RenderHealthGuardPage();
-                ContentScrollViewer.ScrollToVerticalOffset(offset);
+                RenderKeepingScroll(RenderHealthGuardPage);
             }
         }
 
@@ -48,6 +46,7 @@ namespace GuardCenter
                 "整理 Windows 寫在系統記錄裡、平常不會跳出來的問題。只等 Windows 通知，不定時掃描。", false);
             SettingsStack.Children.Clear();
             audioDependentCards.Clear();
+            textCardBox = null;
 
             HealthGuardSettings health = settings.HealthGuard;
             AddSection("監看", CreateToggle(health.Enabled, delegate(bool value)

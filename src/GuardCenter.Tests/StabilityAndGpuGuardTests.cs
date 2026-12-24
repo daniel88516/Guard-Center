@@ -1234,6 +1234,9 @@ namespace GuardCenter.Tests
                 FieldInfo selected = typeof(MainWindow).GetField("selectedModuleIndex", hidden);
                 var title = (System.Windows.Controls.TextBlock)window.FindName("PageTitleText");
                 var status = (System.Windows.Controls.TextBlock)window.FindName("StatusTextBlock");
+                var page = (System.Windows.Controls.ScrollViewer)window.FindName("ContentScrollViewer");
+                FieldInfo field = typeof(MainWindow).GetField("textCardBox", hidden);
+                InnerScrollMouseWheelBehavior.Initialize();
                 Run("driver events are selectable text that copies as shown and lets the page scroll", delegate
                 {
                     var time = new DateTime(2026, 12, 15, 16, 50, 28);
@@ -1255,7 +1258,7 @@ namespace GuardCenter.Tests
                     RaiseWheel(box, -120);
                     AssertTrue(reachedPage, "the wheel scrolls the page");
                 });
-                Run("a long driver event list scrolls inside its card and then hands the wheel to the page", delegate
+                Run("a long driver event list scrolls inside its card and keeps the wheel at both ends", delegate
                 {
                     MethodInfo addEvent = typeof(GpuGuardModule).GetMethod("OnDriverEvent", hidden);
                     DateTime oldest = DateTime.Now.AddDays(-50);
@@ -1264,8 +1267,6 @@ namespace GuardCenter.Tests
                         addEvent.Invoke(gpu, new object[] { CreateDriverEvent(long.MaxValue - i,
                             oldest.AddHours(i), "Error occurred on GPUID: 100") });
                     }
-                    FieldInfo field = typeof(MainWindow).GetField("gpuGuardEventsBox", hidden);
-                    var page = (System.Windows.Controls.ScrollViewer)window.FindName("ContentScrollViewer");
                     window.ShowGpuGuard();
                     LayOutWindow(window, 900);
                     var box = (System.Windows.Controls.RichTextBox)field.GetValue(window);
@@ -1290,11 +1291,36 @@ namespace GuardCenter.Tests
                     AssertTrue(Math.Abs(refreshed.VerticalOffset - offset) < 1, "a refresh keeps the position in the list: "
                         + offset + " -> " + refreshed.VerticalOffset);
 
-                    ((System.Windows.UIElement)refreshed.Parent).MouseWheel += delegate { reachedPage = true; };
-                    refreshed.ScrollToEnd();
+                    AssertWheelStaysInside(window, refreshed);
+                });
+                Run("a long Health Guard list has the same height limit and keeps the wheel", delegate
+                {
+                    MethodInfo addEvent = typeof(HealthGuardModule).GetMethod("AddEventNoLock", hidden);
+                    long id = long.MaxValue;
+                    foreach (HealthRule rule in HealthRules.All)
+                    {
+                        foreach (KeyValuePair<string, int[]> source in rule.Events)
+                        {
+                            for (int i = 0; i < 5; i++)
+                            {
+                                addEvent.Invoke(health, new object[] { CreateSystemEvent(id--,
+                                    DateTime.Now.AddDays(-1).AddMinutes(i), source.Key, source.Value[0]) });
+                            }
+                        }
+                    }
+                    window.ShowHealthGuard();
                     LayOutWindow(window, 600);
-                    RaiseWheel(refreshed, -120);
-                    AssertTrue(reachedPage, "the wheel reaches the page at the end of the list");
+                    var box = (System.Windows.Controls.RichTextBox)field.GetValue(window);
+                    AssertTrue(box.ActualHeight > 200 && box.ActualHeight <= page.ViewportHeight * 0.7 + 1,
+                        "the list height is limited: " + box.ActualHeight);
+                    AssertTrue(box.ExtentHeight > box.ViewportHeight, "the list can scroll");
+                    AssertWheelStaysInside(window, box);
+                });
+                Run("a list box keeps the wheel at both ends, and a short one lets the page scroll", delegate
+                {
+                    AssertTrue(!ListBoxPassesWheel(40, true, 120), "start of a long list");
+                    AssertTrue(!ListBoxPassesWheel(40, false, -120), "end of a long list");
+                    AssertTrue(ListBoxPassesWheel(1, true, -120), "short list");
                 });
                 Run("a finished VSR action leaves the page that is open now alone", delegate
                 {
@@ -1335,7 +1361,41 @@ namespace GuardCenter.Tests
             root.UpdateLayout();
         }
 
-        private static void RaiseWheel(System.Windows.Controls.RichTextBox box, int delta)
+        // The Display Guard page has such a list inside the scrolling page.
+        private static bool ListBoxPassesWheel(int items, bool atStart, int delta)
+        {
+            var list = new System.Windows.Controls.ListBox { Height = 100 };
+            for (int i = 0; i < items; i++) list.Items.Add("item " + i);
+            var panel = new System.Windows.Controls.StackPanel();
+            panel.Children.Add(list);
+            panel.Measure(new System.Windows.Size(600, 2000));
+            panel.Arrange(new System.Windows.Rect(0, 0, 600, 2000));
+            System.Windows.DependencyObject viewer = list;
+            while (!(viewer is System.Windows.Controls.ScrollViewer))
+                viewer = System.Windows.Media.VisualTreeHelper.GetChild(viewer, 0);
+            if (!atStart) ((System.Windows.Controls.ScrollViewer)viewer).ScrollToEnd();
+            panel.UpdateLayout();
+            bool reachedPage = false;
+            panel.MouseWheel += delegate { reachedPage = true; };
+            RaiseWheel((System.Windows.Controls.Control)viewer, delta);
+            return reachedPage;
+        }
+
+        private static void AssertWheelStaysInside(MainWindow window, System.Windows.Controls.RichTextBox box)
+        {
+            bool reachedPage = false;
+            ((System.Windows.UIElement)box.Parent).MouseWheel += delegate { reachedPage = true; };
+            box.ScrollToEnd();
+            LayOutWindow(window, 600);
+            RaiseWheel(box, -120);
+            AssertTrue(!reachedPage, "the page does not move at the end of the list");
+            box.ScrollToHome();
+            LayOutWindow(window, 600);
+            RaiseWheel(box, 120);
+            AssertTrue(!reachedPage, "the page does not move at the start of the list");
+        }
+
+        private static void RaiseWheel(System.Windows.Controls.Control box, int delta)
         {
             var content = (System.Windows.UIElement)System.Windows.Media.VisualTreeHelper.GetChild(box, 0);
             content.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(

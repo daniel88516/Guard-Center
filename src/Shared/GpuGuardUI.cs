@@ -16,12 +16,13 @@ namespace GuardCenter
         private const int GpuGuardModuleIndex = 10;
         private const int GpuGuardVisibleIncidents = 100;
         private const int GpuGuardRefreshSeconds = 3;
-        private const double GpuGuardEventsWindowShare = 0.7;
+        private const double TextCardWindowShare = 0.7;
 
         private TextBlock gpuGuardAdapterText;
         private TextBlock gpuGuardCommitText;
         private TextBlock gpuGuardProcessText;
-        private RichTextBox gpuGuardEventsBox;
+        // The text list of the open page, when it has one.
+        private RichTextBox textCardBox;
         private GpuSnapshot gpuGuardSnapshot;
         private DateTime gpuGuardLastRefresh = DateTime.MinValue;
         private int gpuGuardRefreshInFlight;
@@ -47,17 +48,23 @@ namespace GuardCenter
             RefreshStatus();
             if (selectedModuleIndex == GpuGuardModuleIndex)
             {
-                double offset = ContentScrollViewer.VerticalOffset;
-                double eventsOffset = gpuGuardEventsBox == null ? 0 : gpuGuardEventsBox.VerticalOffset;
-                RenderGpuGuardPage();
-                if (eventsOffset > 0 && gpuGuardEventsBox != null)
-                {
-                    // A new text box can only scroll after its first layout.
-                    gpuGuardEventsBox.UpdateLayout();
-                    gpuGuardEventsBox.ScrollToVerticalOffset(eventsOffset);
-                }
-                ContentScrollViewer.ScrollToVerticalOffset(offset);
+                RenderKeepingScroll(RenderGpuGuardPage);
             }
+        }
+
+        // Draws the page again without moving the page or the text list on it.
+        private void RenderKeepingScroll(Action render)
+        {
+            double pageOffset = ContentScrollViewer.VerticalOffset;
+            double textOffset = textCardBox == null ? 0 : textCardBox.VerticalOffset;
+            render();
+            if (textOffset > 0 && textCardBox != null)
+            {
+                // A new text box can only scroll after its first layout.
+                textCardBox.UpdateLayout();
+                textCardBox.ScrollToVerticalOffset(textOffset);
+            }
+            ContentScrollViewer.ScrollToVerticalOffset(pageOffset);
         }
 
         private void RenderGpuGuardPage()
@@ -66,6 +73,7 @@ namespace GuardCenter
                 "記錄顯示卡驅動重置與錯誤，並在記憶體快用完時提醒。", false);
             SettingsStack.Children.Clear();
             audioDependentCards.Clear();
+            textCardBox = null;
 
             GpuGuardSettings gpu = settings.GpuGuard;
             AddSection("監看", CreateToggle(gpu.Enabled, delegate(bool value)
@@ -144,7 +152,6 @@ namespace GuardCenter
             actions.Children.Add(viewer);
 
             AddSection("驅動事件（近 " + (int)GpuGuardModule.HistoryAge.TotalDays + " 天）", actions);
-            gpuGuardEventsBox = null;
             if (incidents.Count == 0)
             {
                 AddCard("沒有驅動事件", settings.GpuGuard.Enabled
@@ -154,25 +161,11 @@ namespace GuardCenter
             }
 
             int visible = Math.Min(incidents.Count, GpuGuardVisibleIncidents);
-            gpuGuardEventsBox = AddSelectableTextCard(FormatGpuGuardLines(incidents.GetRange(0, visible)));
-            // At either end of the list the mouse wheel moves on to the page.
-            gpuGuardEventsBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-            UpdateGpuGuardEventsHeight();
+            AddSelectableTextCard(FormatGpuGuardLines(incidents.GetRange(0, visible)));
             if (incidents.Count > visible)
             {
                 AddCard(string.Empty, "另有 " + (incidents.Count - visible)
                     + " 次較早的事件，按「複製紀錄」可取得完整清單。", null, false);
-            }
-        }
-
-        // A long list scrolls inside its card, and the whole card still fits in the window.
-        private void UpdateGpuGuardEventsHeight()
-        {
-            // ViewportHeight still has the old value while the size changes.
-            if (gpuGuardEventsBox != null && ContentScrollViewer.ActualHeight > 0)
-            {
-                gpuGuardEventsBox.MaxHeight = Math.Max(Z(200),
-                    ContentScrollViewer.ActualHeight * GpuGuardEventsWindowShare);
             }
         }
 
@@ -271,20 +264,29 @@ namespace GuardCenter
             return text.ToString().TrimEnd();
         }
 
-        private RichTextBox AddSelectableTextCard(List<List<KeyValuePair<string, Brush>>> lines)
+        // A long list scrolls inside its card, and the whole card still fits in the window.
+        private void AddSelectableTextCard(List<List<KeyValuePair<string, Brush>>> lines)
         {
-            RichTextBox box = CreateSelectableText(lines);
+            textCardBox = CreateSelectableText(lines);
+            UpdateTextCardHeight();
             SettingsStack.Children.Add(new Border
             {
                 Background = CardBrush,
                 BorderBrush = CardBorderBrush,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(7),
-                Padding = ZThickness(18, 14, 18, 14),
                 Margin = ZThickness(0, 0, 0, 8),
-                Child = box
+                Child = textCardBox
             });
-            return box;
+        }
+
+        private void UpdateTextCardHeight()
+        {
+            // ViewportHeight still has the old value while the size changes.
+            if (textCardBox != null && ContentScrollViewer.ActualHeight > 0)
+            {
+                textCardBox.MaxHeight = Math.Max(Z(200), ContentScrollViewer.ActualHeight * TextCardWindowShare);
+            }
         }
 
         // Colored text that the user can select and copy like in a document.
@@ -320,10 +322,11 @@ namespace GuardCenter
                 AllowDrop = false,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(0),
+                // The space around the text belongs to the box, so the mouse wheel also works there.
+                Padding = ZThickness(18, 14, 18, 14),
                 SelectionBrush = AccentBrush,
                 FocusVisualStyle = null,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
             // A click must not scroll the page to the start of a long text.
