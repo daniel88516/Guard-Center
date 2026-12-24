@@ -1786,7 +1786,11 @@ namespace GuardCenter
             InitializeFocusedRefreshPolling();
             SetWindowIcon();
             ApplySavedSidebarWidth();
-            ContentScrollViewer.SizeChanged += delegate { UpdateContentWidth(); };
+            ContentScrollViewer.SizeChanged += delegate
+            {
+                UpdateContentWidth();
+                UpdateGpuGuardEventsHeight();
+            };
             ApplyUiScale();
             UpdateContentWidth();
 

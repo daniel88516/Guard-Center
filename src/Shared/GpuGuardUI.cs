@@ -16,10 +16,12 @@ namespace GuardCenter
         private const int GpuGuardModuleIndex = 10;
         private const int GpuGuardVisibleIncidents = 100;
         private const int GpuGuardRefreshSeconds = 3;
+        private const double GpuGuardEventsWindowShare = 0.7;
 
         private TextBlock gpuGuardAdapterText;
         private TextBlock gpuGuardCommitText;
         private TextBlock gpuGuardProcessText;
+        private RichTextBox gpuGuardEventsBox;
         private GpuSnapshot gpuGuardSnapshot;
         private DateTime gpuGuardLastRefresh = DateTime.MinValue;
         private int gpuGuardRefreshInFlight;
@@ -46,7 +48,14 @@ namespace GuardCenter
             if (selectedModuleIndex == GpuGuardModuleIndex)
             {
                 double offset = ContentScrollViewer.VerticalOffset;
+                double eventsOffset = gpuGuardEventsBox == null ? 0 : gpuGuardEventsBox.VerticalOffset;
                 RenderGpuGuardPage();
+                if (eventsOffset > 0 && gpuGuardEventsBox != null)
+                {
+                    // A new text box can only scroll after its first layout.
+                    gpuGuardEventsBox.UpdateLayout();
+                    gpuGuardEventsBox.ScrollToVerticalOffset(eventsOffset);
+                }
                 ContentScrollViewer.ScrollToVerticalOffset(offset);
             }
         }
@@ -135,6 +144,7 @@ namespace GuardCenter
             actions.Children.Add(viewer);
 
             AddSection("驅動事件（近 " + (int)GpuGuardModule.HistoryAge.TotalDays + " 天）", actions);
+            gpuGuardEventsBox = null;
             if (incidents.Count == 0)
             {
                 AddCard("沒有驅動事件", settings.GpuGuard.Enabled
@@ -144,11 +154,25 @@ namespace GuardCenter
             }
 
             int visible = Math.Min(incidents.Count, GpuGuardVisibleIncidents);
-            AddSelectableTextCard(FormatGpuGuardLines(incidents.GetRange(0, visible)));
+            gpuGuardEventsBox = AddSelectableTextCard(FormatGpuGuardLines(incidents.GetRange(0, visible)));
+            // At either end of the list the mouse wheel moves on to the page.
+            gpuGuardEventsBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            UpdateGpuGuardEventsHeight();
             if (incidents.Count > visible)
             {
                 AddCard(string.Empty, "另有 " + (incidents.Count - visible)
                     + " 次較早的事件，按「複製紀錄」可取得完整清單。", null, false);
+            }
+        }
+
+        // A long list scrolls inside its card, and the whole card still fits in the window.
+        private void UpdateGpuGuardEventsHeight()
+        {
+            // ViewportHeight still has the old value while the size changes.
+            if (gpuGuardEventsBox != null && ContentScrollViewer.ActualHeight > 0)
+            {
+                gpuGuardEventsBox.MaxHeight = Math.Max(Z(200),
+                    ContentScrollViewer.ActualHeight * GpuGuardEventsWindowShare);
             }
         }
 
@@ -247,8 +271,9 @@ namespace GuardCenter
             return text.ToString().TrimEnd();
         }
 
-        private void AddSelectableTextCard(List<List<KeyValuePair<string, Brush>>> lines)
+        private RichTextBox AddSelectableTextCard(List<List<KeyValuePair<string, Brush>>> lines)
         {
+            RichTextBox box = CreateSelectableText(lines);
             SettingsStack.Children.Add(new Border
             {
                 Background = CardBrush,
@@ -257,8 +282,9 @@ namespace GuardCenter
                 CornerRadius = new CornerRadius(7),
                 Padding = ZThickness(18, 14, 18, 14),
                 Margin = ZThickness(0, 0, 0, 8),
-                Child = CreateSelectableText(lines)
+                Child = box
             });
+            return box;
         }
 
         // Colored text that the user can select and copy like in a document.

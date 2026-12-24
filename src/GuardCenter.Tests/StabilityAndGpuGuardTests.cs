@@ -1252,13 +1252,49 @@ namespace GuardCenter.Tests
                     AssertEqual(MainWindow.FormatGpuGuardReport(incidents), box.Selection.Text.TrimEnd(), "selected text");
                     bool reachedPage = false;
                     panel.MouseWheel += delegate { reachedPage = true; };
-                    var content = (System.Windows.UIElement)System.Windows.Media.VisualTreeHelper.GetChild(box, 0);
-                    content.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(
-                        System.Windows.Input.Mouse.PrimaryDevice, 0, -120)
-                    {
-                        RoutedEvent = System.Windows.UIElement.MouseWheelEvent
-                    });
+                    RaiseWheel(box, -120);
                     AssertTrue(reachedPage, "the wheel scrolls the page");
+                });
+                Run("a long driver event list scrolls inside its card and then hands the wheel to the page", delegate
+                {
+                    MethodInfo addEvent = typeof(GpuGuardModule).GetMethod("OnDriverEvent", hidden);
+                    DateTime oldest = DateTime.Now.AddDays(-50);
+                    for (int i = 0; i < 60; i++)
+                    {
+                        addEvent.Invoke(gpu, new object[] { CreateDriverEvent(long.MaxValue - i,
+                            oldest.AddHours(i), "Error occurred on GPUID: 100") });
+                    }
+                    FieldInfo field = typeof(MainWindow).GetField("gpuGuardEventsBox", hidden);
+                    var page = (System.Windows.Controls.ScrollViewer)window.FindName("ContentScrollViewer");
+                    window.ShowGpuGuard();
+                    LayOutWindow(window, 900);
+                    var box = (System.Windows.Controls.RichTextBox)field.GetValue(window);
+                    double tall = box.ActualHeight;
+                    AssertTrue(tall > 200 && tall <= page.ViewportHeight * 0.7 + 1, "the list height is limited: " + tall);
+                    AssertTrue(box.ExtentHeight > box.ViewportHeight, "the list can scroll");
+
+                    LayOutWindow(window, 600);
+                    AssertTrue(box.ActualHeight < tall, "a smaller window makes the list smaller");
+
+                    bool reachedPage = false;
+                    ((System.Windows.UIElement)box.Parent).MouseWheel += delegate { reachedPage = true; };
+                    RaiseWheel(box, -120);
+                    LayOutWindow(window, 600);
+                    AssertTrue(box.VerticalOffset > 0 && !reachedPage, "the wheel scrolls the list first");
+
+                    double offset = box.VerticalOffset;
+                    window.RefreshGpuGuardUi();
+                    LayOutWindow(window, 600);
+                    var refreshed = (System.Windows.Controls.RichTextBox)field.GetValue(window);
+                    AssertTrue(!ReferenceEquals(box, refreshed), "the refresh draws the list again");
+                    AssertTrue(Math.Abs(refreshed.VerticalOffset - offset) < 1, "a refresh keeps the position in the list: "
+                        + offset + " -> " + refreshed.VerticalOffset);
+
+                    ((System.Windows.UIElement)refreshed.Parent).MouseWheel += delegate { reachedPage = true; };
+                    refreshed.ScrollToEnd();
+                    LayOutWindow(window, 600);
+                    RaiseWheel(refreshed, -120);
+                    AssertTrue(reachedPage, "the wheel reaches the page at the end of the list");
                 });
                 Run("a finished VSR action leaves the page that is open now alone", delegate
                 {
@@ -1286,6 +1322,26 @@ namespace GuardCenter.Tests
                     PumpDispatcher(100);
                     AssertEqual(expected, status.Text, "status line");
                 });
+            });
+        }
+
+        private static void LayOutWindow(MainWindow window, double height)
+        {
+            var root = (System.Windows.FrameworkElement)window.Content;
+            root.Measure(new System.Windows.Size(1280, height));
+            root.Arrange(new System.Windows.Rect(0, 0, 1280, height));
+            root.UpdateLayout();
+            PumpDispatcher(50);
+            root.UpdateLayout();
+        }
+
+        private static void RaiseWheel(System.Windows.Controls.RichTextBox box, int delta)
+        {
+            var content = (System.Windows.UIElement)System.Windows.Media.VisualTreeHelper.GetChild(box, 0);
+            content.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(
+                System.Windows.Input.Mouse.PrimaryDevice, 0, delta)
+            {
+                RoutedEvent = System.Windows.UIElement.MouseWheelEvent
             });
         }
 
